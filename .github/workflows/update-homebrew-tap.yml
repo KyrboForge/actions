@@ -24,6 +24,7 @@ on:
         options:
           - binloom
           - aoc-toolkit
+          - agenvil
       tag:
         description: Published GitHub Release tag
         required: true
@@ -76,6 +77,12 @@ jobs:
               arm_manifest="$arm_asset.sha256"
               intel_manifest="$intel_asset.sha256"
               ;;
+            agenvil)
+              arm_asset="agenvil-aarch64-apple-darwin.tar.gz"
+              intel_asset="agenvil-x86_64-apple-darwin.tar.gz"
+              arm_manifest="SHA256SUMS"
+              intel_manifest="$arm_manifest"
+              ;;
             *)
               echo "::error::Unsupported formula"
               exit 1
@@ -119,6 +126,34 @@ jobs:
 
           ruby <<'RUBY'
           path = "Formula/#{ENV.fetch("PACKAGE")}.rb"
+          if ENV.fetch("PACKAGE") == "agenvil" && !File.exist?(path)
+            File.write(path, <<~FORMULA)
+              class Agenvil < Formula
+                desc "Validate and build AI agent, skill and rule source trees"
+                homepage "https://github.com/KyrboForge/Agenvil"
+                if Hardware::CPU.arm?
+                  url "#{ENV.fetch("ARM_URL")}"
+                  sha256 "#{ENV.fetch("ARM_SHA")}"
+                else
+                  url "#{ENV.fetch("INTEL_URL")}"
+                  sha256 "#{ENV.fetch("INTEL_SHA")}"
+                end
+
+                depends_on :macos
+
+                def install
+                  bin.install "agenvil"
+                end
+
+                test do
+                  assert_match version.to_s, shell_output("\#{bin}/agenvil --version")
+                end
+              end
+            FORMULA
+            File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts("changed=true") }
+            exit
+          end
+
           formula = File.read(path)
           old_tags = []
           updated = formula.gsub(%r{^    url "(https://github\.com/KyrboForge/#{Regexp.escape(ENV.fetch("PACKAGE"))}/releases/download/(v[^/]+)/[^"]+)"\n    sha256 "[0-9a-f]{64}"$}) do
