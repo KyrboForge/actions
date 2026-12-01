@@ -135,6 +135,39 @@ An explicit override replaces the entire default list. Keep it nonempty
 and unique; remove the override once the missing platforms are supported.
 This checks native builds, not every possible target triple or Linux distro.
 
+## CI Gate
+
+Use one stable required check named `CI Gate` in the repository's ruleset.
+List every mandatory top-level CI job in the gate's `needs` (including
+matrix jobs). GitHub aggregates the matrix result into its job ID.
+Do not use job-level `continue-on-error` for required jobs.
+
+```yaml
+  ci-gate:
+    name: CI Gate
+    if: ${{ always() }}
+    needs: [quality, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: KyrboForge/actions/ci-gate@<full-commit-sha> # main
+        with:
+          results: ${{ toJSON(needs) }}
+```
+
+The action requires a nonempty needs object and rejects failed, skipped,
+cancelled or invalid job results. Keep the workflow enabled for every PR;
+avoid path filters on required workflows. Conditional work can be skipped
+inside a required job, not by skipping the entire job. This action needs
+Bash and jq (available on GitHub-hosted Ubuntu), no checkout of consumer
+code, and no token privileges. Code scanning and independent required
+workflows remain separate protections.
+
+Only switch the repository ruleset from the old matrix checks to
+`CI Gate` after the new check has appeared and passed. Update `needs`
+when adding new required jobs. Do not remove independent security checks.
+
 ## Versioning
 
 Consumers should pin the action to a full commit SHA.
