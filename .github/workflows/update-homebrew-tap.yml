@@ -9,6 +9,14 @@ on:
       tag:
         required: true
         type: string
+      description:
+        description: Formula description (required to create a formula)
+        type: string
+        default: ''
+      binary:
+        description: Executable inside the archives (defaults to the package name)
+        type: string
+        default: ''
       allow-prerelease:
         type: boolean
         default: false
@@ -20,15 +28,19 @@ on:
       package:
         description: Formula to update
         required: true
-        type: choice
-        options:
-          - binloom
-          - aoc-toolkit
-          - agenvil
+        type: string
       tag:
         description: Published GitHub Release tag
         required: true
         type: string
+      description:
+        description: Formula description (required to create a formula)
+        type: string
+        default: ''
+      binary:
+        description: Executable inside the archives (defaults to the package name)
+        type: string
+        default: ''
       allow-prerelease:
         description: Allow promotion of a prerelease
         type: boolean
@@ -56,6 +68,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          DESCRIPTION: ${{ inputs.description }}
+          BINARY: ${{ inputs.binary }}
           ALLOW_PRERELEASE: ${{ inputs.allow-prerelease }}
         run: |
           set -euo pipefail
@@ -63,7 +77,14 @@ jobs:
           [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] ||
             { echo "::error::Expected a release tag such as v0.4.0 or v0.1.0-alpha.4"; exit 1; }
 
+          [[ "$PACKAGE" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] ||
+            { echo "::error::Invalid formula name"; exit 1; }
+          export BINARY="${BINARY:-$PACKAGE}"
+          [[ "$BINARY" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] ||
+            { echo "::error::Invalid executable name"; exit 1; }
+
           upstream="KyrboForge/$PACKAGE"
+          export UPSTREAM="$upstream"
           case "$PACKAGE" in
             binloom)
               arm_asset="binloom_macos_aarch64.gz"
@@ -77,16 +98,13 @@ jobs:
               arm_manifest="$arm_asset.sha256"
               intel_manifest="$intel_asset.sha256"
               ;;
-            agenvil)
-              arm_asset="agenvil-aarch64-apple-darwin.tar.gz"
-              intel_asset="agenvil-x86_64-apple-darwin.tar.gz"
+            *)
+              arm_asset="$PACKAGE-aarch64-apple-darwin.tar.gz"
+              intel_asset="$PACKAGE-x86_64-apple-darwin.tar.gz"
               arm_manifest="SHA256SUMS"
               intel_manifest="$arm_manifest"
               ;;
-            *)
-              echo "::error::Unsupported formula"
-              exit 1
-              ;;
+
           esac
 
           release="$(gh release view "$TAG" --repo "$upstream" --json tagName,isDraft,isPrerelease)"
@@ -126,11 +144,15 @@ jobs:
 
           ruby <<'RUBY'
           path = "Formula/#{ENV.fetch("PACKAGE")}.rb"
-          if ENV.fetch("PACKAGE") == "agenvil" && !File.exist?(path)
+          if !File.exist?(path)
+            description = ENV.fetch("DESCRIPTION").strip
+            abort "A description is required to create a formula" if description.empty?
+            class_name = ENV.fetch("PACKAGE").split("-").map(&:capitalize).join
             File.write(path, <<~FORMULA)
-              class Agenvil < Formula
-                desc "Validate and build AI agent, skill and rule source trees"
-                homepage "https://github.com/KyrboForge/Agenvil"
+              class #{class_name} < Formula
+                desc #{description.dump}
+                homepage "https://github.com/#{ENV.fetch("UPSTREAM")}"
+                version "#{ENV.fetch("TAG").delete_prefix("v")}"
                 if Hardware::CPU.arm?
                   url "#{ENV.fetch("ARM_URL")}"
                   sha256 "#{ENV.fetch("ARM_SHA")}"
@@ -142,11 +164,11 @@ jobs:
                 depends_on :macos
 
                 def install
-                  bin.install "agenvil"
+                  bin.install #{ENV.fetch("BINARY").dump}
                 end
 
                 test do
-                  assert_match version.to_s, shell_output("\#{bin}/agenvil --version")
+                  assert_match version.to_s, shell_output("\#{bin}/#{ENV.fetch("BINARY")} --version")
                 end
               end
             FORMULA
@@ -169,6 +191,7 @@ jobs:
             abort "Refusing to downgrade the formula or replace assets for the same version"
           end
 
+          updated = updated.sub(/^  version "[^"]+"$/, "  version \"#{ENV.fetch("TAG").delete_prefix("v")}\"")
           File.write(path, updated)
           File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts("changed=#{updated != formula}") }
           RUBY
