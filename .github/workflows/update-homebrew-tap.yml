@@ -1,0 +1,185 @@
+name: Update Homebrew tap
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+      allow-prerelease:
+        type: boolean
+        default: false
+    secrets:
+      release-app-private-key:
+        required: true
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Formula to update
+        required: true
+        type: choice
+        options:
+          - binloom
+          - aoc-toolkit
+      tag:
+        description: Published GitHub Release tag
+        required: true
+        type: string
+      allow-prerelease:
+        description: Allow promotion of a prerelease
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-tap-${{ inputs.package }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Open formula update pull request
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      PACKAGE: ${{ inputs.package }}
+      TAG: ${{ inputs.tag }}
+      TAP: KyrboForge/homebrew-tap
+    steps:
+      - name: Verify release assets and update the formula
+        id: formula
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALLOW_PRERELEASE: ${{ inputs.allow-prerelease }}
+        run: |
+          set -euo pipefail
+
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] ||
+            { echo "::error::Expected a release tag such as v0.4.0 or v0.1.0-alpha.4"; exit 1; }
+
+          upstream="KyrboForge/$PACKAGE"
+          case "$PACKAGE" in
+            binloom)
+              arm_asset="binloom_macos_aarch64.gz"
+              intel_asset="binloom_macos_x86_64.gz"
+              arm_manifest="SHA256SUMS"
+              intel_manifest="$arm_manifest"
+              ;;
+            aoc-toolkit)
+              arm_asset="aoc-toolkit-$TAG-aarch64-apple-darwin.tar.gz"
+              intel_asset="aoc-toolkit-$TAG-x86_64-apple-darwin.tar.gz"
+              arm_manifest="$arm_asset.sha256"
+              intel_manifest="$intel_asset.sha256"
+              ;;
+            *)
+              echo "::error::Unsupported formula"
+              exit 1
+              ;;
+          esac
+
+          release="$(gh release view "$TAG" --repo "$upstream" --json tagName,isDraft,isPrerelease)"
+          jq -e --arg tag "$TAG" --arg allow "$ALLOW_PRERELEASE" '
+            .tagName == $tag and (.isDraft | not) and
+            ($allow == "true" or ((.isPrerelease | not) and ($tag | contains("-") | not)))
+          ' <<< "$release" >/dev/null ||
+            { echo "::error::Release must be published and prereleases require explicit opt-in"; exit 1; }
+
+          assets="$RUNNER_TEMP/homebrew-assets"
+          patterns=(--pattern "$arm_asset" --pattern "$intel_asset" --pattern "$arm_manifest")
+          if [[ "$arm_manifest" != "$intel_manifest" ]]; then
+            patterns+=(--pattern "$intel_manifest")
+          fi
+          gh release download "$TAG" --repo "$upstream" --dir "$assets" "${patterns[@]}"
+
+          verify_asset() {
+            local name="$1" manifest="$2" expected actual
+            expected="$(awk -v name="$name" '$2 == name { print $1 }' "$assets/$manifest")"
+            actual="$(sha256sum "$assets/$name" | cut -d ' ' -f 1)"
+            if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "${expected,,}" != "$actual" ]]; then
+              echo "::error::SHA-256 mismatch or missing checksum for $name" >&2
+              return 1
+            fi
+            printf '%s\n' "$actual"
+          }
+
+          ARM_SHA="$(verify_asset "$arm_asset" "$arm_manifest")"
+          INTEL_SHA="$(verify_asset "$intel_asset" "$intel_manifest")"
+          export ARM_SHA INTEL_SHA
+          base_url="https://github.com/$upstream/releases/download/$TAG"
+          export ARM_URL="$base_url/$arm_asset"
+          export INTEL_URL="$base_url/$intel_asset"
+
+          git -c protocol.version=2 clone --depth=1 --branch main "https://github.com/$TAP.git" "$RUNNER_TEMP/homebrew-tap"
+          cd "$RUNNER_TEMP/homebrew-tap"
+
+          ruby <<'RUBY'
+          path = "Formula/#{ENV.fetch("PACKAGE")}.rb"
+          formula = File.read(path)
+          old_tags = []
+          updated = formula.gsub(%r{^    url "(https://github\.com/KyrboForge/#{Regexp.escape(ENV.fetch("PACKAGE"))}/releases/download/(v[^/]+)/[^"]+)"\n    sha256 "[0-9a-f]{64}"$}) do
+            old_tags << Regexp.last_match(2)
+            arch = %w[ARM INTEL].fetch(old_tags.length - 1)
+            "    url \"#{ENV.fetch("#{arch}_URL")}\"\n    sha256 \"#{ENV.fetch("#{arch}_SHA")}\""
+          end
+          abort "Expected two release assets with the same tag" unless old_tags.size == 2 && old_tags.uniq.size == 1
+
+          old_version = Gem::Version.new(old_tags.first.delete_prefix("v"))
+          new_version = Gem::Version.new(ENV.fetch("TAG").delete_prefix("v"))
+          if new_version < old_version || (new_version == old_version && updated != formula)
+            abort "Refusing to downgrade the formula or replace assets for the same version"
+          end
+
+          File.write(path, updated)
+          File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts("changed=#{updated != formula}") }
+          RUBY
+
+      - name: Create a token scoped to the tap
+        if: steps.formula.outputs.changed == 'true'
+        id: tap-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.release-app-private-key || secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: KyrboForge
+          repositories: homebrew-tap
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Publish the update branch and open a pull request
+        if: steps.formula.outputs.changed == 'true'
+        shell: bash
+        working-directory: ${{ runner.temp }}/homebrew-tap
+        env:
+          GH_TOKEN: ${{ steps.tap-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          branch="release/$PACKAGE-$TAG"
+          path="Formula/$PACKAGE.rb"
+
+          existing="$(gh pr list --repo "$TAP" --base main --head "$branch" --state open --json url --jq '.[0].url // empty')"
+          remote_branch="$(git ls-remote --heads origin "refs/heads/$branch")"
+          if [[ -n "$remote_branch" ]]; then
+            git -c protocol.version=2 fetch --depth=1 origin "refs/heads/$branch"
+            git show "FETCH_HEAD:$path" | cmp - "$path" ||
+              { echo "::error::Existing update branch has different formula contents"; exit 1; }
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- "$path"
+            git commit -m "Update $PACKAGE to $TAG"
+            gh auth setup-git
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+
+          if [[ -n "$existing" ]]; then
+            printf 'Existing formula update: %s\n' "$existing"
+          else
+            gh pr create --repo "$TAP" --base main --head "$branch" \
+              --title "Update $PACKAGE to $TAG" \
+              --body "Updates the macOS ARM64 and x86_64 archives from https://github.com/KyrboForge/$PACKAGE/releases/tag/$TAG. Both archives were checked against the upstream SHA-256 manifest."
+          fi
