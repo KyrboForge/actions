@@ -1,0 +1,24 @@
+name: CI Gate
+description: Fail unless every required upstream job completed successfully.
+inputs:
+  results:
+    description: JSON needs context (toJSON(needs)); must contain at least one required job.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Verify required job results
+      shell: bash
+      env:
+        CI_GATE_RESULTS: ${{ inputs.results }}
+      run: |
+        set -euo pipefail
+        if ! jq -e 'type == "object" and length > 0 and all(.[]; type == "object" and (.result | type == "string"))' <<< "$CI_GATE_RESULTS" >/dev/null; then
+          echo "::error::CI Gate requires a non-empty needs context with valid job results"
+          exit 1
+        fi
+        jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$CI_GATE_RESULTS"
+        if ! jq -e 'all(.[]; .result == "success")' <<< "$CI_GATE_RESULTS" >/dev/null; then
+          echo "::error::One or more required jobs did not succeed"
+          exit 1
+        fi
