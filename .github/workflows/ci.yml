@@ -86,3 +86,90 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked -- -D warnings
       - run: rustfmt --version
+
+  ci-gate-contract:
+    name: CI Gate contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: All required jobs pass
+        uses: ./ci-gate
+        with:
+          results: '{"lint":{"result":"success"},"test":{"result":"success","outputs":{}}}'
+      - name: Reject failed results
+        id: failed
+        continue-on-error: true
+        uses: ./ci-gate
+        with:
+          results: '{"test":{"result":"failure"}}'
+      - name: Reject skipped results
+        id: skipped
+        continue-on-error: true
+        uses: ./ci-gate
+        with:
+          results: '{"test":{"result":"skipped"}}'
+      - name: Reject cancelled results
+        id: cancelled
+        continue-on-error: true
+        uses: ./ci-gate
+        with:
+          results: '{"test":{"result":"cancelled"}}'
+      - name: Reject empty results
+        id: empty
+        continue-on-error: true
+        uses: ./ci-gate
+        with:
+          results: '{}'
+      - name: Reject malformed results
+        id: malformed
+        continue-on-error: true
+        uses: ./ci-gate
+        with:
+          results: 'not-json'
+      - name: Reject missing results
+        id: missing
+        continue-on-error: true
+        uses: ./ci-gate
+        with:
+          results: '{"test":{}}'
+      - name: Reject array results
+        id: array
+        continue-on-error: true
+        uses: ./ci-gate
+        with:
+          results: '[]'
+      - name: Verify rejection cases
+        if: always()
+        shell: bash
+        env:
+          FAILED: ${{ steps.failed.outcome }}
+          SKIPPED: ${{ steps.skipped.outcome }}
+          CANCELLED: ${{ steps.cancelled.outcome }}
+          EMPTY: ${{ steps.empty.outcome }}
+          MALFORMED: ${{ steps.malformed.outcome }}
+          MISSING: ${{ steps.missing.outcome }}
+          ARRAY: ${{ steps.array.outcome }}
+        run: |
+          set -euo pipefail
+          for outcome in "$FAILED" "$SKIPPED" "$CANCELLED" "$EMPTY" "$MALFORMED" "$MISSING" "$ARRAY"; do
+            test "$outcome" = failure
+          done
+
+  ci-gate:
+    name: CI Gate
+    if: ${{ always() }}
+    needs: [validate, rust-platform-matrix, rust-platform-override, validate-rust-matrix, rust-setup-smoke, ci-gate-contract]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./ci-gate
+        with:
+          results: ${{ toJSON(needs) }}
