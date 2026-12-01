@@ -1,0 +1,38 @@
+name: Rust platform matrix
+
+on:
+  workflow_call:
+    inputs:
+      platforms:
+        description: JSON array of runner labels; override to opt out or use custom runners.
+        type: string
+        default: '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025","windows-11-arm"]'
+    outputs:
+      platforms:
+        description: Validated JSON array of runner labels.
+        value: ${{ jobs.matrix.outputs.platforms }}
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      platforms: ${{ steps.validate.outputs.platforms }}
+    steps:
+      - name: Validate runner matrix
+        id: validate
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          platforms=$(jq -ce '
+            if type == "array" and length > 0
+              and all(.[]; type == "string" and length > 0)
+              and length == (unique | length)
+            then . else error("Expected a non-empty array of unique runner labels") end
+          ' <<< "$PLATFORMS")
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"

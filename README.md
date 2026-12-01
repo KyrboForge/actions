@@ -72,6 +72,69 @@ prerelease** only when intentionally publishing that version to the tap.
 A repeated run reuses the open PR for the same package and tag. A version
 already present in the tap is a no-op.
 
+## `setup-rust`
+
+Installs a Rust toolchain, optionally adds rustup components, and restores
+Cargo registry and compiled dependency artifacts through Rust Cache.
+The cache is scoped by runner OS/architecture, compiler, manifests/lockfile,
+job and the optional extra key. Use separate keys for different feature
+sets, runner images or instrumentation. Only pushes to the repository's
+default branch save caches; PRs restore them. Workspace crates are rebuilt.
+Caches are repository-local, not shared across organization repositories.
+
+```yaml
+- uses: KyrboForge/actions/setup-rust@<full-commit-sha>
+  with:
+    components: clippy,rustfmt
+    cache-key: ${{ matrix.os }}-all-features
+- run: cargo test --locked --all-features
+```
+
+Optional inputs: `toolchain` (defaults to stable), `components` (comma
+separated), `cache` (defaults to true), `cache-key`, and
+`cache-directories` (newline-separated additional paths). Disable caching
+for formatting-only jobs. Run after checkout and before Cargo commands.
+
+## Rust platform matrix
+
+The reusable matrix workflow defaults to native Linux, macOS and Windows
+on x64 and ARM64. Each repository retains its own platform job and test
+commands, so feature combinations, coverage and smoke tests are not
+silently changed. The matrix job adds one lightweight Linux job per run.
+
+```yaml
+jobs:
+  platform-matrix:
+    uses: KyrboForge/actions/.github/workflows/rust-platform-matrix.yml@<full-commit-sha>
+  platforms:
+    needs: platform-matrix
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.platform-matrix.outputs.platforms) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: KyrboForge/actions/setup-rust@<full-commit-sha>
+        with:
+          cache-key: ${{ matrix.os }}
+      - run: cargo test --locked
+```
+
+Override the runner list in the calling matrix job only for a documented
+compatibility or availability reason, for example:
+
+```yaml
+    with:
+      platforms: '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel"]'
+```
+
+An explicit override replaces the entire default list. Keep it nonempty
+and unique; remove the override once the missing platforms are supported.
+This checks native builds, not every possible target triple or Linux distro.
+
 ## Versioning
 
 Consumers should pin the action to a full commit SHA.

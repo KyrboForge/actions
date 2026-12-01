@@ -37,3 +37,52 @@ jobs:
 
           abort "Missing token output" unless action.dig("outputs", "token", "value").is_a?(String)
           RUBY
+
+  rust-platform-matrix:
+    uses: ./.github/workflows/rust-platform-matrix.yml
+
+  rust-platform-override:
+    uses: ./.github/workflows/rust-platform-matrix.yml
+    with:
+      platforms: '["ubuntu-24.04"]'
+
+  validate-rust-matrix:
+    needs: [rust-platform-matrix, rust-platform-override]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check default and override
+        env:
+          DEFAULT_MATRIX: ${{ needs.rust-platform-matrix.outputs.platforms }}
+          OVERRIDE_MATRIX: ${{ needs.rust-platform-override.outputs.platforms }}
+        run: |
+          test "$DEFAULT_MATRIX" = '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025","windows-11-arm"]'
+          test "$OVERRIDE_MATRIX" = '["ubuntu-24.04"]'
+
+  rust-setup-smoke:
+    needs: rust-platform-matrix
+    name: Rust setup / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.rust-platform-matrix.outputs.platforms) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Create minimal Rust fixture
+        shell: bash
+        run: |
+          mkdir -p src
+          printf '[package]\nname = "rust-ci-smoke"\nversion = "0.1.0"\nedition = "2024"\n' > Cargo.toml
+          printf 'pub fn smoke() -> bool { true }\n' > src/lib.rs
+          printf 'version = 4\n\n[[package]]\nname = "rust-ci-smoke"\nversion = "0.1.0"\n' > Cargo.lock
+      - uses: ./setup-rust
+        with:
+          components: clippy,rustfmt
+          cache-key: ${{ matrix.os }}-smoke
+      - run: cargo test --locked
+      - run: cargo clippy --locked -- -D warnings
+      - run: rustfmt --version
