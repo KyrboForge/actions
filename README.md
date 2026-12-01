@@ -21,7 +21,7 @@ ruleset bypass list.
 ### Usage
 
 ```yaml
-- uses: KyrboForge/actions/release-token@<full-commit-sha>
+- uses: KyrboForge/actions/release-token@<full-commit-sha> # main
   id: release-token
   with:
     client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
@@ -56,7 +56,7 @@ job and tag expression from the caller:
 jobs:
   update-homebrew-tap:
     needs: publish-release
-    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@<full-commit-sha>
+    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@<full-commit-sha> # main
     permissions:
       contents: read
     with:
@@ -83,7 +83,7 @@ default branch save caches; PRs restore them. Workspace crates are rebuilt.
 Caches are repository-local, not shared across organization repositories.
 
 ```yaml
-- uses: KyrboForge/actions/setup-rust@<full-commit-sha>
+- uses: KyrboForge/actions/setup-rust@<full-commit-sha> # main
   with:
     components: clippy,rustfmt
     cache-key: ${{ matrix.os }}-all-features
@@ -105,7 +105,7 @@ silently changed. The matrix job adds one lightweight Linux job per run.
 ```yaml
 jobs:
   platform-matrix:
-    uses: KyrboForge/actions/.github/workflows/rust-platform-matrix.yml@<full-commit-sha>
+    uses: KyrboForge/actions/.github/workflows/rust-platform-matrix.yml@<full-commit-sha> # main
   platforms:
     needs: platform-matrix
     runs-on: ${{ matrix.os }}
@@ -117,7 +117,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@<full-commit-sha>
+      - uses: KyrboForge/actions/setup-rust@<full-commit-sha> # main
         with:
           cache-key: ${{ matrix.os }}
       - run: cargo test --locked
@@ -170,7 +170,22 @@ when adding new required jobs. Do not remove independent security checks.
 
 ## Versioning
 
-Consumers should pin the action to a full commit SHA.
+Consumers should pin each shared action and reusable workflow to a full commit SHA with an inline `# main` comment. This preserves reproducibility and lets Renovate track the default branch. Configure the GitHub Actions manager to pin digests and group updates from `KyrboForge/actions` in the same PR, keeping the consumer's existing merge policy.
+
+```json
+{
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["KyrboForge/actions", "KyrboForge/actions/**"],
+      "pinDigests": true,
+      "groupName": "KyrboForge shared actions"
+    }
+  ]
+}
+```
+
+When introducing a new consumer, use a SHA from the merged `main` branch, not an unmerged PR head. Do not remove the branch comment. For a versioned external action, use the actual version or branch being tracked.
 
 ## License
 
