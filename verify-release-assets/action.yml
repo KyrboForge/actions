@@ -1,0 +1,42 @@
+name: Verify release assets
+description: Verify a set of archives and their per-archive SHA-256 manifests.
+inputs:
+  directory:
+    description: Directory containing only the expected archives and manifests.
+    required: true
+  count:
+    description: Expected archive count.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        COUNT: ${{ inputs.count }}
+      run: |
+        set -euo pipefail
+        [[ "$COUNT" =~ ^[1-9][0-9]*$ ]]
+        cd "$DIRECTORY"
+        shopt -s nullglob dotglob
+        files=(*)
+        archives=(*.tar.gz *.zip *.gz)
+        # A tar.gz also matches *.gz; enumerate once instead.
+        archives=()
+        for file in "${files[@]}"; do
+          [[ -f "$file" && ! -L "$file" ]]
+          case "$file" in
+            *.tar.gz|*.zip|*.gz) archives+=("$file");;
+            *.sha256) ;;
+            *) echo "::error::Unexpected asset $file"; exit 1;;
+          esac
+        done
+        [[ ${#archives[@]} -eq "$COUNT" && ${#files[@]} -eq $((COUNT * 2)) ]]
+        for archive in "${archives[@]}"; do
+          [[ "$archive" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+          manifest="$archive.sha256"
+          [[ -f "$manifest" ]]
+          expected="$(sha256sum -- "$archive")"
+          actual="$(tr -d '\r' < "$manifest")"
+          [[ "$actual" == "$expected" ]] || { echo "::error::Invalid SHA-256 manifest for $archive"; exit 1; }
+        done
