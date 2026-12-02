@@ -4,11 +4,13 @@ on:
   workflow_call:
     inputs:
       package:
-        required: true
+        description: Formula name (defaults to the calling repository name)
         type: string
+        default: ''
       tag:
-        required: true
+        description: Published release tag (defaults to the calling ref name)
         type: string
+        default: ''
       description:
         description: Formula description (required to create a formula)
         type: string
@@ -50,7 +52,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: homebrew-tap-${{ inputs.package }}
+  group: homebrew-tap-${{ inputs.package || github.event.repository.name }}
   cancel-in-progress: false
 
 jobs:
@@ -59,8 +61,8 @@ jobs:
     runs-on: ${{ vars.HOMEBREW_TAP_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 10
     env:
-      PACKAGE: ${{ inputs.package }}
-      TAG: ${{ inputs.tag }}
+      PACKAGE: ${{ inputs.package || github.event.repository.name }}
+      TAG: ${{ inputs.tag || github.ref_name }}
       TAP: KyrboForge/homebrew-tap
     steps:
       - name: Verify release assets and update the formula
@@ -77,6 +79,7 @@ jobs:
           [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] ||
             { echo "::error::Expected a release tag such as v0.4.0 or v0.1.0-alpha.4"; exit 1; }
 
+          export PACKAGE="${PACKAGE,,}"
           [[ "$PACKAGE" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] ||
             { echo "::error::Invalid formula name"; exit 1; }
           export BINARY="${BINARY:-$PACKAGE}"
