@@ -163,6 +163,13 @@ Only switch the repository ruleset from the old matrix checks to
 `CI Gate` after the new check has appeared and passed. Update `needs`
 when adding new required jobs. Do not remove independent security checks.
 
+
+## Rust release primitives
+
+These actions run inside the caller's jobs. Keep repository-specific release
+triggers, CI gates, permissions, environment and publishing order in the caller.
+Pin all shared actions to a merged main SHA. See [release examples](docs/rust-release.md).
+
 ## Versioning
 
 Consumers should pin each shared action and reusable workflow to a full commit SHA with an inline `# main` comment. This preserves reproducibility and lets Renovate track the default branch. Configure the GitHub Actions manager to pin digests and group updates from `KyrboForge/actions` in the same PR, keeping the consumer's existing merge policy.
