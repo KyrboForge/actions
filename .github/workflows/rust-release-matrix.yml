@@ -1,0 +1,19 @@
+name: Rust release matrix
+on:
+  workflow_call:
+    outputs:
+      matrix:
+        description: Native Rust release build matrix.
+        value: ${{ jobs.matrix.outputs.matrix }}
+permissions: {}
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - id: targets
+        shell: bash
+        run: |
+          echo 'matrix={"include":[{"runner":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"},{"runner":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin"},{"runner":"macos-15","target":"aarch64-apple-darwin"},{"runner":"windows-2025","target":"x86_64-pc-windows-msvc"},{"runner":"windows-11-arm","target":"aarch64-pc-windows-msvc"}]}' >> "$GITHUB_OUTPUT"
