@@ -42,7 +42,7 @@ on:
         type: string
         default: ''
       allow-prerelease:
-        description: Allow promotion of a prerelease
+        description: Publish prereleases to the separate prerelease formula
         type: boolean
         default: false
 
@@ -85,34 +85,42 @@ jobs:
 
           upstream="KyrboForge/$PACKAGE"
           export UPSTREAM="$upstream"
-          case "$PACKAGE" in
-            binloom)
-              arm_asset="binloom_macos_aarch64.gz"
-              intel_asset="binloom_macos_x86_64.gz"
-              arm_manifest="SHA256SUMS"
-              intel_manifest="$arm_manifest"
-              ;;
-            aoc-toolkit)
-              arm_asset="aoc-toolkit-$TAG-aarch64-apple-darwin.tar.gz"
-              intel_asset="aoc-toolkit-$TAG-x86_64-apple-darwin.tar.gz"
-              arm_manifest="$arm_asset.sha256"
-              intel_manifest="$intel_asset.sha256"
-              ;;
-            *)
-              arm_asset="$PACKAGE-aarch64-apple-darwin.tar.gz"
-              intel_asset="$PACKAGE-x86_64-apple-darwin.tar.gz"
-              arm_manifest="SHA256SUMS"
-              intel_manifest="$arm_manifest"
-              ;;
-
-          esac
-
-          release="$(gh release view "$TAG" --repo "$upstream" --json tagName,isDraft,isPrerelease)"
-          jq -e --arg tag "$TAG" --arg allow "$ALLOW_PRERELEASE" '
+          release="$(gh release view "$TAG" --repo "$upstream" --json tagName,isDraft,isPrerelease,assets)"
+          jq -e --arg tag "$TAG" '
             .tagName == $tag and (.isDraft | not) and
-            ($allow == "true" or ((.isPrerelease | not) and ($tag | contains("-") | not)))
+            (.isPrerelease == ($tag | contains("-")))
           ' <<< "$release" >/dev/null ||
-            { echo "::error::Release must be published and prereleases require explicit opt-in"; exit 1; }
+            { echo "::error::Release must be published and its prerelease flag must match the tag"; exit 1; }
+
+          export FORMULA="$PACKAGE"
+          if [[ "$TAG" == *-* ]]; then
+            if [[ "$ALLOW_PRERELEASE" != true ]]; then
+              echo "Prerelease channel is disabled; no formula update."
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            export FORMULA="$PACKAGE-prerelease"
+          fi
+          echo "formula=$FORMULA" >> "$GITHUB_OUTPUT"
+
+          # Support conventional versioned/unversioned tarballs and legacy gzip binaries.
+          # Fail closed when multiple layouts match or no complete layout is published.
+          has_asset() {
+            jq -e --arg name "$1" 'any(.assets[]; .name == $name)' <<< "$release" >/dev/null
+          }
+          matches=0
+          consider_layout() {
+            if has_asset "$1" && has_asset "$2" && has_asset "$3" && has_asset "$4"; then
+              arm_asset="$1"; intel_asset="$2"; arm_manifest="$3"; intel_manifest="$4"
+              matches=$((matches + 1))
+            fi
+          }
+          versioned_arm="$PACKAGE-$TAG-aarch64-apple-darwin.tar.gz"
+          versioned_intel="$PACKAGE-$TAG-x86_64-apple-darwin.tar.gz"
+          consider_layout "$versioned_arm" "$versioned_intel" "$versioned_arm.sha256" "$versioned_intel.sha256"
+          consider_layout "$PACKAGE-aarch64-apple-darwin.tar.gz" "$PACKAGE-x86_64-apple-darwin.tar.gz" SHA256SUMS SHA256SUMS
+          consider_layout "${PACKAGE}_macos_aarch64.gz" "${PACKAGE}_macos_x86_64.gz" SHA256SUMS SHA256SUMS
+          [[ "$matches" -eq 1 ]] || { echo "::error::Expected exactly one complete supported macOS asset layout"; exit 1; }
 
           assets="$RUNNER_TEMP/homebrew-assets"
           patterns=(--pattern "$arm_asset" --pattern "$intel_asset" --pattern "$arm_manifest")
@@ -143,11 +151,18 @@ jobs:
           cd "$RUNNER_TEMP/homebrew-tap"
 
           ruby <<'RUBY'
-          path = "Formula/#{ENV.fetch("PACKAGE")}.rb"
+          path = "Formula/#{ENV.fetch("FORMULA")}.rb"
+          prerelease = ENV.fetch("FORMULA") != ENV.fetch("PACKAGE")
           if !File.exist?(path)
             description = ENV.fetch("DESCRIPTION").strip
+            if prerelease && description.empty?
+              stable_path = "Formula/#{ENV.fetch("PACKAGE")}.rb"
+              if File.exist?(stable_path)
+                description = File.read(stable_path)[/^  desc "([^"]+)"$/, 1].to_s
+              end
+            end
             abort "A description is required to create a formula" if description.empty?
-            class_name = ENV.fetch("PACKAGE").split("-").map(&:capitalize).join
+            class_name = ENV.fetch("FORMULA").split("-").map(&:capitalize).join
             File.write(path, <<~FORMULA)
               class #{class_name} < Formula
                 desc #{description.dump}
@@ -172,6 +187,11 @@ jobs:
                 end
               end
             FORMULA
+            generated = File.read(path)
+            if prerelease
+              generated = generated.sub(/^  depends_on :macos$/, "  conflicts_with #{ENV.fetch("PACKAGE").dump}, because: \"both install the same executable\"\n  depends_on :macos")
+            end
+            File.write(path, generated)
             File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts("changed=true") }
             exit
           end
@@ -191,7 +211,14 @@ jobs:
             abort "Refusing to downgrade the formula or replace assets for the same version"
           end
 
-          updated = updated.sub(/^  version "[^"]+"$/, "  version \"#{ENV.fetch("TAG").delete_prefix("v")}\"")
+          if updated.match?(/^  version "[^"]+"$/)
+            updated = updated.sub(/^  version "[^"]+"$/, "  version \"#{ENV.fetch("TAG").delete_prefix("v")}\"")
+          elsif new_version != old_version
+            updated = updated.sub(/^  homepage "[^"]+"$/) { |line| "#{line}\n  version \"#{ENV.fetch("TAG").delete_prefix("v")}\"" }
+          end
+          if !prerelease && File.exist?("Formula/#{ENV.fetch("PACKAGE")}-prerelease.rb") && !updated.include?("conflicts_with \"#{ENV.fetch("PACKAGE")}-prerelease\"")
+            updated = updated.sub(/^  depends_on :macos$/) { |line| "  conflicts_with \"#{ENV.fetch("PACKAGE")}-prerelease\", because: \"both install the same executable\"\n#{line}" }
+          end
           File.write(path, updated)
           File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts("changed=#{updated != formula}") }
           RUBY
@@ -214,10 +241,11 @@ jobs:
         working-directory: ${{ runner.temp }}/homebrew-tap
         env:
           GH_TOKEN: ${{ steps.tap-token.outputs.token }}
+          FORMULA: ${{ steps.formula.outputs.formula }}
         run: |
           set -euo pipefail
-          branch="release/$PACKAGE-$TAG"
-          path="Formula/$PACKAGE.rb"
+          branch="release/$FORMULA-$TAG"
+          path="Formula/$FORMULA.rb"
 
           existing="$(gh pr list --repo "$TAP" --base main --head "$branch" --state open --json url --jq '.[0].url // empty')"
           remote_branch="$(git ls-remote --heads origin "refs/heads/$branch")"
@@ -229,7 +257,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -- "$path"
-            git commit -m "Update $PACKAGE to $TAG"
+            git commit -m "Update $FORMULA to $TAG"
             gh auth setup-git
             git push origin "HEAD:refs/heads/$branch"
           fi
@@ -238,6 +266,6 @@ jobs:
             printf 'Existing formula update: %s\n' "$existing"
           else
             gh pr create --repo "$TAP" --base main --head "$branch" \
-              --title "Update $PACKAGE to $TAG" \
+              --title "Update $FORMULA to $TAG" \
               --body "Updates the macOS ARM64 and x86_64 archives from https://github.com/KyrboForge/$PACKAGE/releases/tag/$TAG. Both archives were checked against the upstream SHA-256 manifest."
           fi
