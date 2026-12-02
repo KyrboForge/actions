@@ -19,7 +19,6 @@ class HomebrewFormulaTest < Minitest::Test
           class Tool < Formula
             desc "Tool"
             homepage "https://github.com/KyrboForge/tool"
-            version "#{old_tag.delete_prefix("v")}"
             if Hardware::CPU.arm?
               url "#{url}/#{old_tag}/arm.tar.gz"
               sha256 "#{old_sha}"
@@ -50,7 +49,8 @@ class HomebrewFormulaTest < Minitest::Test
       ok, out, _, after, logs = run_update(old, "v0.1.0-alpha.5")
       assert ok, logs
       assert_includes out, "changed=true"
-      assert_includes after, 'version "0.1.0-alpha.5"'
+      assert_includes after, "/releases/download/v0.1.0-alpha.5/"
+      refute_match(/^  version /, after)
     end
   end
 
@@ -59,7 +59,8 @@ class HomebrewFormulaTest < Minitest::Test
       ok, out, _, after, logs = run_update(old, tag)
       assert ok, logs
       assert_includes out, "changed=true"
-      assert_includes after, "version \"#{tag.delete_prefix("v")}\""
+      assert_includes after, "/releases/download/#{tag}/"
+      refute_match(/^  version /, after)
     end
   end
 
