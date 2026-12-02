@@ -1,0 +1,73 @@
+name: Package Rust binary
+description: Smoke-test and package a previously built Rust binary on its native runner.
+inputs:
+  binary:
+    description: Executable name without extension.
+    required: true
+  target:
+    description: Rust target triple.
+    required: true
+  asset:
+    description: Archive basename without extension.
+    required: true
+  extra-files:
+    description: Optional newline-separated files to include.
+    default: ''
+  smoke-version:
+    description: Run the executable with --version.
+    default: 'true'
+  checksum:
+    description: Generate a per-archive SHA-256 manifest.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        BINARY: ${{ inputs.binary }}
+        TARGET: ${{ inputs.target }}
+        ASSET: ${{ inputs.asset }}
+        EXTRA_FILES: ${{ inputs.extra-files }}
+        SMOKE_VERSION: ${{ inputs.smoke-version }}
+        CHECKSUM: ${{ inputs.checksum }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        foreach ($value in @($env:BINARY, $env:TARGET, $env:ASSET)) {
+          if ($value -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw 'Invalid binary, target or asset name' }
+        }
+        foreach ($flag in @($env:SMOKE_VERSION, $env:CHECKSUM)) {
+          if ($flag -notin @('true', 'false')) { throw 'Invalid boolean input' }
+        }
+        $exe = if ($IsWindows) { "$env:BINARY.exe" } else { $env:BINARY }
+        $binary = Join-Path "target/$env:TARGET/release" $exe
+        if ($env:SMOKE_VERSION -eq 'true') {
+          & $binary --version
+          if ($LASTEXITCODE -ne 0) { throw 'Version smoke test failed' }
+        }
+        & $binary --help
+        if ($LASTEXITCODE -ne 0) { throw 'Help smoke test failed' }
+        $stage = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        New-Item -ItemType Directory -Force dist | Out-Null
+        try {
+          Copy-Item -LiteralPath $binary -Destination $stage
+          foreach ($file in ($env:EXTRA_FILES -split '\r?\n')) {
+            if ($file.Trim()) { Copy-Item -LiteralPath $file.Trim() -Destination $stage }
+          }
+          if ($IsWindows) {
+            $archive = "dist/$env:ASSET.zip"
+            if (Test-Path -LiteralPath $archive) { throw 'Archive already exists' }
+            Compress-Archive -Path "$stage/*" -DestinationPath $archive
+          } else {
+            $archive = "dist/$env:ASSET.tar.gz"
+            if (Test-Path -LiteralPath $archive) { throw 'Archive already exists' }
+            tar -czf $archive -C $stage .
+            if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed' }
+          }
+          if ($env:CHECKSUM -eq 'true') {
+            $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path -Leaf $archive)" | Set-Content -Encoding ascii "$archive.sha256"
+          }
+        } finally {
+          Remove-Item -LiteralPath $stage -Recurse -Force
+        }
