@@ -157,7 +157,6 @@ jobs:
               class #{class_name} < Formula
                 desc #{description.dump}
                 homepage "https://github.com/#{ENV.fetch("UPSTREAM")}"
-                version "#{ENV.fetch("TAG").delete_prefix("v")}"
                 if Hardware::CPU.arm?
                   url "#{ENV.fetch("ARM_URL")}"
                   sha256 "#{ENV.fetch("ARM_SHA")}"
@@ -202,11 +201,8 @@ jobs:
             abort "Refusing to downgrade the formula or replace assets for the same version"
           end
 
-          if updated.match?(/^  version "[^"]+"$/)
-            updated = updated.sub(/^  version "[^"]+"$/, "  version \"#{ENV.fetch("TAG").delete_prefix("v")}\"")
-          elsif new_version != old_version
-            updated = updated.sub(/^  homepage "[^"]+"$/) { |line| "#{line}\n  version \"#{ENV.fetch("TAG").delete_prefix("v")}\"" }
-          end
+          # GitHub release URLs include the version tag; Homebrew infers it.
+          updated = updated.sub(/^  version "[^"]+"\n/, "")
           File.write(path, updated)
           File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts("changed=#{updated != formula}") }
           RUBY
