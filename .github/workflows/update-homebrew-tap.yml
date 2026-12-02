@@ -42,7 +42,7 @@ on:
         type: string
         default: ''
       allow-prerelease:
-        description: Publish prereleases to the separate prerelease formula
+        description: Allow prereleases until the first stable formula version
         type: boolean
         default: false
 
@@ -92,19 +92,13 @@ jobs:
           ' <<< "$release" >/dev/null ||
             { echo "::error::Release must be published and its prerelease flag must match the tag"; exit 1; }
 
-          export FORMULA="$PACKAGE"
-          if [[ "$TAG" == *-* ]]; then
-            if [[ "$ALLOW_PRERELEASE" != true ]]; then
-              echo "Prerelease channel is disabled; no formula update."
-              echo "changed=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            export FORMULA="$PACKAGE-prerelease"
+          if [[ "$TAG" == *-* && "$ALLOW_PRERELEASE" != true ]]; then
+            echo "Prerelease promotion is disabled."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "formula=$FORMULA" >> "$GITHUB_OUTPUT"
 
-          # Support conventional versioned/unversioned tarballs and legacy gzip binaries.
-          # Fail closed when multiple layouts match or no complete layout is published.
+          # Detect conventional asset layouts by their published names, not package identity.
           has_asset() {
             jq -e --arg name "$1" 'any(.assets[]; .name == $name)' <<< "$release" >/dev/null
           }
@@ -151,18 +145,11 @@ jobs:
           cd "$RUNNER_TEMP/homebrew-tap"
 
           ruby <<'RUBY'
-          path = "Formula/#{ENV.fetch("FORMULA")}.rb"
-          prerelease = ENV.fetch("FORMULA") != ENV.fetch("PACKAGE")
+          path = "Formula/#{ENV.fetch("PACKAGE")}.rb"
           if !File.exist?(path)
             description = ENV.fetch("DESCRIPTION").strip
-            if prerelease && description.empty?
-              stable_path = "Formula/#{ENV.fetch("PACKAGE")}.rb"
-              if File.exist?(stable_path)
-                description = File.read(stable_path)[/^  desc "([^"]+)"$/, 1].to_s
-              end
-            end
             abort "A description is required to create a formula" if description.empty?
-            class_name = ENV.fetch("FORMULA").split("-").map(&:capitalize).join
+            class_name = ENV.fetch("PACKAGE").split("-").map(&:capitalize).join
             File.write(path, <<~FORMULA)
               class #{class_name} < Formula
                 desc #{description.dump}
@@ -187,11 +174,6 @@ jobs:
                 end
               end
             FORMULA
-            generated = File.read(path)
-            if prerelease
-              generated = generated.sub(/^  depends_on :macos$/, "  conflicts_with #{ENV.fetch("PACKAGE").dump}, because: \"both install the same executable\"\n  depends_on :macos")
-            end
-            File.write(path, generated)
             File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts("changed=true") }
             exit
           end
@@ -205,6 +187,12 @@ jobs:
           end
           abort "Expected two release assets with the same tag" unless old_tags.size == 2 && old_tags.uniq.size == 1
 
+          if ENV.fetch("TAG").include?("-") && !old_tags.first.include?("-")
+            puts "Stable formula already exists; skipping prerelease."
+            File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts("changed=false") }
+            exit
+          end
+
           old_version = Gem::Version.new(old_tags.first.delete_prefix("v"))
           new_version = Gem::Version.new(ENV.fetch("TAG").delete_prefix("v"))
           if new_version < old_version || (new_version == old_version && updated != formula)
@@ -215,9 +203,6 @@ jobs:
             updated = updated.sub(/^  version "[^"]+"$/, "  version \"#{ENV.fetch("TAG").delete_prefix("v")}\"")
           elsif new_version != old_version
             updated = updated.sub(/^  homepage "[^"]+"$/) { |line| "#{line}\n  version \"#{ENV.fetch("TAG").delete_prefix("v")}\"" }
-          end
-          if !prerelease && File.exist?("Formula/#{ENV.fetch("PACKAGE")}-prerelease.rb") && !updated.include?("conflicts_with \"#{ENV.fetch("PACKAGE")}-prerelease\"")
-            updated = updated.sub(/^  depends_on :macos$/) { |line| "  conflicts_with \"#{ENV.fetch("PACKAGE")}-prerelease\", because: \"both install the same executable\"\n#{line}" }
           end
           File.write(path, updated)
           File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |output| output.puts("changed=#{updated != formula}") }
@@ -241,11 +226,10 @@ jobs:
         working-directory: ${{ runner.temp }}/homebrew-tap
         env:
           GH_TOKEN: ${{ steps.tap-token.outputs.token }}
-          FORMULA: ${{ steps.formula.outputs.formula }}
         run: |
           set -euo pipefail
-          branch="release/$FORMULA-$TAG"
-          path="Formula/$FORMULA.rb"
+          branch="release/$PACKAGE-$TAG"
+          path="Formula/$PACKAGE.rb"
 
           existing="$(gh pr list --repo "$TAP" --base main --head "$branch" --state open --json url --jq '.[0].url // empty')"
           remote_branch="$(git ls-remote --heads origin "refs/heads/$branch")"
@@ -257,7 +241,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -- "$path"
-            git commit -m "Update $FORMULA to $TAG"
+            git commit -m "Update $PACKAGE to $TAG"
             gh auth setup-git
             git push origin "HEAD:refs/heads/$branch"
           fi
@@ -266,6 +250,6 @@ jobs:
             printf 'Existing formula update: %s\n' "$existing"
           else
             gh pr create --repo "$TAP" --base main --head "$branch" \
-              --title "Update $FORMULA to $TAG" \
+              --title "Update $PACKAGE to $TAG" \
               --body "Updates the macOS ARM64 and x86_64 archives from https://github.com/KyrboForge/$PACKAGE/releases/tag/$TAG. Both archives were checked against the upstream SHA-256 manifest."
           fi
