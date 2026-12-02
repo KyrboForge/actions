@@ -1,0 +1,33 @@
+name: Build Rust binary
+description: Build a release binary using an already installed native Rust toolchain.
+inputs:
+  binary:
+    description: Cargo binary name.
+    required: true
+  target:
+    description: Rust target triple.
+    required: true
+  package:
+    description: Optional Cargo package name.
+    default: ''
+  test:
+    description: Run locked all-target tests before building.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BINARY: ${{ inputs.binary }}
+        TARGET: ${{ inputs.target }}
+        PACKAGE: ${{ inputs.package }}
+        RUN_TESTS: ${{ inputs.test }}
+      run: |
+        set -euo pipefail
+        [[ "$BINARY" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && "$TARGET" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]
+        [[ "$RUN_TESTS" == true || "$RUN_TESTS" == false ]]
+        args=()
+        if [[ -n "$PACKAGE" ]]; then args+=(--package "$PACKAGE"); fi
+        rustup target add "$TARGET"
+        if [[ "$RUN_TESTS" == true ]]; then cargo test --locked --all-targets "${args[@]}"; fi
+        cargo build --locked --release --target "$TARGET" --bin "$BINARY" "${args[@]}"
