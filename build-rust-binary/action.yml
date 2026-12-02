@@ -26,8 +26,8 @@ runs:
         set -euo pipefail
         [[ "$BINARY" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && "$TARGET" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]
         [[ "$RUN_TESTS" == true || "$RUN_TESTS" == false ]]
-        args=()
-        if [[ -n "$PACKAGE" ]]; then args+=(--package "$PACKAGE"); fi
+        set --
+        if [[ -n "$PACKAGE" ]]; then set -- --package "$PACKAGE"; fi
         rustup target add "$TARGET"
-        if [[ "$RUN_TESTS" == true ]]; then cargo test --locked --all-targets "${args[@]}"; fi
-        cargo build --locked --release --target "$TARGET" --bin "$BINARY" "${args[@]}"
+        if [[ "$RUN_TESTS" == true ]]; then cargo test --locked --all-targets "$@"; fi
+        cargo build --locked --release --target "$TARGET" --bin "$BINARY" "$@"

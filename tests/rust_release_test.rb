@@ -26,6 +26,28 @@ class RustReleaseTest < Minitest::Test
     Open3.capture3({"DIRECTORY" => dir, "COUNT" => count}, "bash", "-c", script("verify-release-assets"))
   end
 
+  def run_build(package: "", test: "false")
+    Dir.mktmpdir do |dir|
+      calls = File.join(dir, "calls")
+      %w[rustup cargo].each do |command|
+        path = File.join(dir, command)
+        File.write(path, "#!/usr/bin/env bash\nprintf '#{command}:%s\\n' \"$*\" >> \"$CALLS\"\n")
+        FileUtils.chmod(0o755, path)
+      end
+
+      env = {
+        "BINARY" => "rust-ci-smoke",
+        "TARGET" => "aarch64-apple-darwin",
+        "PACKAGE" => package,
+        "RUN_TESTS" => test,
+        "CALLS" => calls,
+        "PATH" => "#{dir}:#{ENV.fetch("PATH")}"
+      }
+      _, stderr, status = Open3.capture3(env, "bash", "-c", script("build-rust-binary"))
+      [status, stderr, File.exist?(calls) ? File.readlines(calls, chomp: true) : []]
+    end
+  end
+
   def test_valid_assets
     verify_assets { |dir, _, _| assert run_verify(dir).last.success? }
   end
@@ -61,6 +83,25 @@ class RustReleaseTest < Minitest::Test
       File.symlink(archive + ".backup", archive)
       refute run_verify(dir).last.success?
     end
+  end
+
+  def test_build_without_optional_package
+    status, stderr, calls = run_build
+    assert status.success?, stderr
+    assert_equal [
+      "rustup:target add aarch64-apple-darwin",
+      "cargo:build --locked --release --target aarch64-apple-darwin --bin rust-ci-smoke"
+    ], calls
+  end
+
+  def test_build_with_optional_package_and_tests
+    status, stderr, calls = run_build(package: "fixture-package", test: "true")
+    assert status.success?, stderr
+    assert_equal [
+      "rustup:target add aarch64-apple-darwin",
+      "cargo:test --locked --all-targets --package fixture-package",
+      "cargo:build --locked --release --target aarch64-apple-darwin --bin rust-ci-smoke --package fixture-package"
+    ], calls
   end
 
   def test_release_actions_have_valid_metadata_and_bash_syntax
