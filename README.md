@@ -40,17 +40,14 @@ steps that use it in the same job.
 ## `update-homebrew-tap`
 
 Opens an update PR in [KyrboForge/homebrew-tap](https://github.com/KyrboForge/homebrew-tap)
-for `binloom` or `aoc-toolkit`. It verifies both published macOS archives
-against their release checksums and updates the existing formula.
+for a package with a supported release asset layout. It detects versioned tarballs with per-archive checksums, unversioned tarballs with SHA256SUMS, or legacy macOS gzip binaries with SHA256SUMS. Ambiguous or incomplete layouts fail closed.
 
 Install the release App on `homebrew-tap` with **Contents: write** and
 **Pull requests: write**. The workflow token is scoped to the tap.
 Expose `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` to the calling
 repository. For manual runs, expose them to this repository as well.
 
-Call the workflow after the job that publishes the GitHub Release. Replace
-`publish-release` and `needs.publish-release.outputs.tag` with the publishing
-job and tag expression from the caller:
+Call the workflow after the job that publishes the GitHub Release. Tag-triggered callers can omit `package` and `tag`; they default to the calling repository name (lowercase) and ref name. Dispatch-based callers must explicitly supply the released tag. Override `binary` when the executable differs from the package name:
 
 ```yaml
 jobs:
@@ -60,15 +57,13 @@ jobs:
     permissions:
       contents: read
     with:
-      package: aoc-toolkit
-      tag: ${{ needs.publish-release.outputs.tag }}
+      binary: aoc
+      allow-prerelease: true
     secrets:
       release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ```
 
-For a prerelease or a retry, run **Update Homebrew tap** from the Actions tab
-and enter the package and published tag. Enable **Allow promotion of a
-prerelease** only when intentionally publishing that version to the tap.
+For a retry, run **Update Homebrew tap** from the Actions tab and enter the package and published tag. Prerelease promotion is opt-in (`allow-prerelease: true`) and only applies until the formula reaches its first stable version. After that, all prereleases are skipped, even if they have a higher version. Stable releases continue updating the same formula. No separate channels are created.
 A repeated run reuses the open PR for the same package and tag. A version
 already present in the tap is a no-op.
 
