@@ -1,0 +1,21 @@
+name: Publish Rust crate
+description: Publish a Cargo package using crates.io Trusted Publishing.
+inputs:
+  package:
+    description: Optional Cargo package name, for workspace publishing.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      id: auth
+    - shell: bash
+      env:
+        CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        PACKAGE: ${{ inputs.package }}
+      run: |
+        set -euo pipefail
+        [[ -n "$CARGO_REGISTRY_TOKEN" ]] || { echo "::error::Missing crates.io authentication"; exit 1; }
+        args=(--locked)
+        if [[ -n "$PACKAGE" ]]; then args+=(--package "$PACKAGE"); fi
+        cargo publish "${args[@]}"

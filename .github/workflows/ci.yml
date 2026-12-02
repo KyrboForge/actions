@@ -38,6 +38,9 @@ jobs:
           abort "Missing token output" unless action.dig("outputs", "token", "value").is_a?(String)
           RUBY
 
+      - name: Test release action contracts
+        run: ruby tests/rust_release_test.rb
+
   rust-platform-matrix:
     uses: ./.github/workflows/rust-platform-matrix.yml
 
@@ -86,6 +89,28 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked -- -D warnings
       - run: rustfmt --version
+      - name: Prepare release binary fixture
+        id: fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'fn main() { println!("rust-ci-smoke"); }\n' > src/main.rs
+          echo "target=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')" >> "$GITHUB_OUTPUT"
+      - uses: ./build-rust-binary
+        with:
+          binary: rust-ci-smoke
+          target: ${{ steps.fixture.outputs.target }}
+      - uses: ./package-rust-binary
+        with:
+          binary: rust-ci-smoke
+          target: ${{ steps.fixture.outputs.target }}
+          asset: rust-ci-smoke-${{ steps.fixture.outputs.target }}
+          extra-files: Cargo.toml
+      - if: runner.os == 'Linux'
+        uses: ./verify-release-assets
+        with:
+          directory: dist
+          count: '1'
 
   ci-gate-contract:
     name: CI Gate contract

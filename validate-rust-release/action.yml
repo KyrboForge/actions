@@ -1,0 +1,29 @@
+name: Validate Rust release
+description: Verify that a checked-out protected release tag matches the Cargo package version.
+inputs:
+  package:
+    description: Cargo package name.
+    required: true
+  tag:
+    description: Release tag, defaults to the current tag.
+    default: ${{ github.ref_name }}
+  base-branch:
+    description: Branch that must contain the release commit.
+    default: main
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PACKAGE: ${{ inputs.package }}
+        TAG: ${{ inputs.tag }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+      run: |
+        set -euo pipefail
+        [[ "$TAG" == v* && "$GITHUB_REF" == "refs/tags/$TAG" ]]
+        git check-ref-format "refs/heads/$BASE_BRANCH"
+        [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$(git rev-parse HEAD)" ]]
+        git merge-base --is-ancestor HEAD "refs/remotes/origin/$BASE_BRANCH"
+        version="$(cargo metadata --locked --no-deps --format-version 1 |
+          jq -er --arg package "$PACKAGE" '[.packages[] | select(.name == $package) | .version] | if length == 1 then .[0] else error("Expected one package") end')"
+        [[ "$TAG" == "v$version" ]] || { echo "::error::Release tag does not match Cargo version"; exit 1; }
