@@ -1,0 +1,51 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "automerge": false,
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "ignoreTests": false,
+  "packageRules": [
+    {
+      "description": "Keep KyrboForge shared action and workflow pins up to date together",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "KyrboForge/actions",
+        "KyrboForge/actions/**"
+      ],
+      "pinDigests": true,
+      "groupName": "KyrboForge shared actions"
+    },
+    {
+      "description": "Automerge non-major updates only after Renovate sees passing tests",
+      "matchUpdateTypes": [
+        "patch",
+        "minor",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Review potentially breaking zero-major minor upgrades manually",
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchCurrentVersion": "/^0\\./",
+      "automerge": false
+    },
+    {
+      "description": "Review major updates manually",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false
+    }
+  ]
+}

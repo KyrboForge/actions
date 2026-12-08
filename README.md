@@ -67,6 +67,20 @@ For a retry, run **Update Homebrew tap** from the Actions tab and enter the pack
 A repeated run reuses the open PR for the same package and tag. A version
 already present in the tap is a no-op.
 
+Native squash auto-merge is enabled by default (`auto-merge: false` opts out).
+The workflow only requests it after verifying the exact same-repository release
+PR/head and a formula-only diff. It requires the tap's active branch ruleset to
+require **CI Gate** from GitHub Actions (integration ID 15368), with strict
+up-to-date checks, and repository **Allow auto-merge** enabled. If the required
+rules cannot be verified or the setting is off, the workflow leaves the PR for
+manual merge and emits a warning. A missing ruleset must never become an
+unchecked merge. Do not grant the release App a bypass for the tap CI rule.
+GitHub enforces checks and reviews; the workflow never uses `--admin`.
+Treat release branches as generated/immutable; native auto-merge can remain
+enabled after subsequent authorized pushes. Cancel the request before manually
+editing a release branch. Restrict release branch writes to trusted automation.
+
+
 ## `setup-rust`
 
 Installs a Rust toolchain, optionally adds rustup components, and restores
@@ -188,6 +202,38 @@ Consumers should pin each shared action and reusable workflow to a full commit S
 ```
 
 When introducing a new consumer, use a SHA from the merged `main` branch, not an unmerged PR head. Do not remove the branch comment. For a versioned external action, use the actual version or branch being tracked.
+
+## Shared Renovate policy
+
+Renovate Community Cloud can be installed on public and private repositories
+without a paid plan. Install the GitHub App for the desired KyrboForge
+repositories, then opt in through a repository configuration.
+
+After this preset is merged to main, consume it with:
+
+```json
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>KyrboForge/actions:renovate-preset"]
+}
+```
+
+The preset pins GitHub Actions, groups our shared action/workflow pins, and
+allows Renovate-managed PR automerge for ordinary patch/minor/pin/digest
+updates only after tests pass. Major and pre-1.0 minor updates stay manual.
+Repository-specific configuration remains possible. Do not enable this
+preset before confirming that the repository's CI runs on dependency PRs,
+the required CI Gate is enforced with up-to-date checks, and the Renovate
+App has no bypass. Repositories without adequate CI should use
+`config:recommended` with automerge disabled until qualified.
+
+We deliberately retain `platformAutomerge: false` for the shared policy:
+Renovate checks test status before requesting a normal merge, rather than
+blindly enqueuing every dependency PR on repositories with inconsistent
+branch protection. Do not merge every PR merely because its author is
+Renovate. Major updates and exceptions need an intentional review.
+The hosted app is configured separately from our GitHub Actions; no hosted
+service credentials or privileged workflow are required for its discovery.
 
 ## License
 
