@@ -86,3 +86,110 @@ class HomebrewFormulaTest < Minitest::Test
     end
   end
 end
+
+
+# Exercise the exact workflow step against a fake gh CLI. No real API writes.
+class HomebrewAutoMergeTest < Minitest::Test
+  WORKFLOW = YAML.load_file(File.expand_path("../.github/workflows/update-homebrew-tap.yml", __dir__))
+  STEP = WORKFLOW.fetch("jobs").fetch("update").fetch("steps").find { |step| step["name"] == "Enable safe native auto-merge" }
+  HEAD = "a" * 40
+  RULE = {
+    "type" => "required_status_checks",
+    "parameters" => {
+      "strict_required_status_checks_policy" => true,
+      "required_status_checks" => [{ "context" => "CI Gate", "integration_id" => 15368 }]
+    }
+  }.freeze
+  PR = {
+    "number" => 7, "state" => "OPEN", "isDraft" => false, "isCrossRepository" => false,
+    "baseRefName" => "main", "headRefName" => "release/tool-v1.2.3",
+    "headRefOid" => HEAD, "autoMergeRequest" => nil
+  }.freeze
+
+  def attempt(rules: [RULE], pr: PR, files: "Formula/tool.rb", enabled: "true", rule_failure: "false")
+    require "json"
+    Dir.mktmpdir do |dir|
+      log = File.join(dir, "merge")
+      gh = File.join(dir, "gh")
+      File.write(gh, <<~'SH')
+        #!/usr/bin/env bash
+        set -eu
+        case "$*" in
+          'api repos/KyrboForge/homebrew-tap/rules/branches/main')
+            [[ "$RULE_FAILURE" != true ]] || exit 1
+            printf '%s\n' "$RULES" ;;
+          'api repos/KyrboForge/homebrew-tap --jq .allow_auto_merge')
+            printf '%s\n' "$AUTO_ENABLED" ;;
+          'pr view '*)
+            printf '%s\n' "$DETAILS" ;;
+          'api --paginate repos/KyrboForge/homebrew-tap/pulls/7/files --jq .[].filename')
+            printf '%s\n' "$FILES" ;;
+          'pr merge '*)
+            printf '%s\n' "$*" > "$MERGE_LOG" ;;
+          *)
+            echo "Unexpected gh call: $*" >&2
+            exit 1 ;;
+        esac
+      SH
+      File.chmod(0o755, gh)
+      env = {
+        "PATH" => "#{dir}:#{ENV.fetch("PATH")}",
+        "TAP" => "KyrboForge/homebrew-tap", "PACKAGE" => "tool", "TAG" => "v1.2.3",
+        "PR" => "https://github.com/KyrboForge/homebrew-tap/pull/7", "EXPECTED_HEAD" => HEAD,
+        "RULES" => JSON.generate(rules), "DETAILS" => JSON.generate(pr),
+        "FILES" => files, "AUTO_ENABLED" => enabled, "RULE_FAILURE" => rule_failure,
+        "MERGE_LOG" => log
+      }
+      out, err, status = Open3.capture3(env, "bash", "-c", STEP.fetch("run"))
+      [status.success?, File.exist?(log) ? File.read(log).strip : nil, out + err]
+    end
+  end
+
+  def test_valid_release_pr_requests_native_squash_merge_with_exact_head
+    ok, merge, log = attempt
+    assert ok, log
+    assert_equal "pr merge 7 --repo KyrboForge/homebrew-tap --auto --squash --match-head-commit #{HEAD}", merge
+  end
+
+  def test_missing_or_untrusted_gate_never_requests_merge
+    [
+      [],
+      [RULE.merge("parameters" => RULE["parameters"].merge("strict_required_status_checks_policy" => false))],
+      [RULE.merge("parameters" => RULE["parameters"].merge("required_status_checks" => [{ "context" => "CI Gate" }]))]
+    ].each do |rules|
+      ok, merge, log = attempt(rules: rules)
+      assert ok, log
+      assert_nil merge
+      assert_includes log, "Auto-merge not enabled"
+    end
+    ok, merge, = attempt(rule_failure: "true")
+    assert ok
+    assert_nil merge
+  end
+
+  def test_disabled_repo_or_existing_request
+    ok, merge, = attempt(enabled: "false")
+    assert ok
+    assert_nil merge
+    ok, merge, = attempt(pr: PR.merge("autoMergeRequest" => { "enabledAt" => "now" }))
+    assert ok
+    assert_nil merge
+  end
+
+  def test_unexpected_head_draft_fork_or_extra_file_is_rejected
+    [
+      { "headRefOid" => "b" * 40 },
+      { "isDraft" => true },
+      { "isCrossRepository" => true },
+      { "baseRefName" => "other" },
+      { "headRefName" => "other" }
+    ].each do |change|
+      ok, merge, = attempt(pr: PR.merge(change))
+      refute ok
+      assert_nil merge
+    end
+    ok, merge, = attempt(files: "Formula/tool.rb\n.github/workflows/ci.yml")
+    refute ok
+    assert_nil merge
+  end
+end
