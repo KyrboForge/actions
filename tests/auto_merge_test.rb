@@ -53,11 +53,11 @@ class TrustedMergeTest < Minitest::Test
       when "#{ROOT}/pulls/1" then @pr
       when "#{ROOT}/rules/branches/main" then @rules
       when "#{ROOT}/git/ref/heads/main" then { "object" => { "sha" => @base_sha } }
-      when /#{Regexp.escape(ROOT)}\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})\?per_page=1/
+      when /#{Regexp.escape(ROOT)}\/compare\/((?:[0-9a-f]{40}|[0-9a-f]{64}))\.\.\.((?:[0-9a-f]{40}|[0-9a-f]{64}))\?per_page=1/
         { "merge_base_commit" => { "sha" => @comparison_base } }
-      when /#{Regexp.escape(ROOT)}\/git\/commits\/([0-9a-f]{40})\z/
+      when /#{Regexp.escape(ROOT)}\/git\/commits\/((?:[0-9a-f]{40}|[0-9a-f]{64}))\z/
         @commits.fetch(Regexp.last_match(1), { "parents" => [] })
-      when /#{Regexp.escape(ROOT)}\/git\/trees\/([0-9a-f]{40})\?recursive=1/
+      when /#{Regexp.escape(ROOT)}\/git\/trees\/((?:[0-9a-f]{40}|[0-9a-f]{64}))\?recursive=1/
         @trees.fetch(Regexp.last_match(1))
       else raise "Unexpected GET #{path}"
       end
@@ -67,7 +67,7 @@ class TrustedMergeTest < Minitest::Test
       case path
       when "#{ROOT}/issues/1/timeline?per_page=100" then @events
       when "#{ROOT}/issues/1/comments?per_page=100" then @comments
-      when /#{Regexp.escape(ROOT)}\/commits\/[0-9a-f]{40}\/check-runs\?check_name=CI%20Gate&filter=latest&per_page=100/
+      when /#{Regexp.escape(ROOT)}\/commits\/(?:[0-9a-f]{40}|[0-9a-f]{64})\/check-runs\?check_name=CI%20Gate&filter=latest&per_page=100/
         [{ "check_runs" => @checks }]
       when /#{Regexp.escape(ROOT)}\/pulls\?/ then [@pr]
       else raise "Unexpected paginated GET #{path}"
@@ -321,5 +321,49 @@ class TrustedMergeTest < Minitest::Test
     @api.merge_response = { "merged" => false }
     assert_raises(RuntimeError) { label }
     assert_equal [HEAD], @api.merges
+  end
+
+  def test_sha256_head_uses_exact_approval_and_gate
+    head = "a" * 64
+    @api.pr["head"]["sha"] = head
+    @api.base_sha = @api.comparison_base = "c" * 64
+    @api.checks.first["head_sha"] = head
+    label(head: head)
+    assert_equal [head], @api.merges
+  end
+
+  def test_invalid_sha_lengths_are_rejected
+    [39, 41, 63, 65].each do |length|
+      head = "a" * length
+      @api.pr["head"]["sha"] = head
+      @api.checks.first["head_sha"] = head
+      label(head: head)
+    end
+    assert_empty @api.posts
+    assert_empty @api.merges
+  end
+
+  def test_sha256_clean_update_preserves_exact_delta
+    old, target, next_head, base = %w[a d b c].map { |char| char * 64 }
+    @api.pr["head"]["sha"] = old
+    @api.base_sha = target
+    @api.comparison_base = base
+    commit_tree(base, [leaf("a.txt", "1" * 64)])
+    commit_tree(old, [leaf("a.txt", "2" * 64)], parents: [base])
+    commit_tree(target, [leaf("a.txt", "1" * 64), leaf("unrelated.txt", "3" * 64)], parents: [base])
+    commit_tree(next_head, [leaf("a.txt", "2" * 64), leaf("unrelated.txt", "3" * 64)], parents: [old, target])
+    label(head: old)
+    assert_equal [old], @api.updates
+    @api.pr["head"]["sha"] = next_head
+    @api.checks.first["head_sha"] = next_head
+    @api.define_singleton_method(:get) do |path|
+      if path == "#{ROOT}/compare/#{target}...#{next_head}?per_page=1"
+        { "merge_base_commit" => { "sha" => target } }
+      else
+        super(path)
+      end
+    end
+    ci(head: next_head)
+    assert_equal [next_head], @api.merges
   end
 end
