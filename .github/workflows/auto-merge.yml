@@ -1,0 +1,218 @@
+name: Trusted label auto-merge
+
+on:
+  workflow_call:
+    inputs:
+      client-id:
+        type: string
+        required: true
+      bot-login:
+        type: string
+        required: true
+      allowed-actors:
+        description: JSON array of exact GitHub logins trusted to request a merge
+        type: string
+        default: '["Obryko"]'
+    secrets:
+      app-private-key:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    if: >-
+      (github.event_name == 'pull_request_target' &&
+       github.event.action == 'labeled' &&
+       github.event.label.name == 'auto-merge') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create dedicated repository-scoped token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Evaluate trusted approval and merge exact head
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APPROVAL_BOT: ${{ inputs.bot-login }}
+          ALLOWED_ACTORS: ${{ inputs.allowed-actors }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ruby <<'RUBY'
+          require "json"
+          require "open3"
+          require "uri"
+
+          class GitHub
+            def get(path)
+              request(path)
+            end
+
+            def all(path)
+              request(path, "--paginate", "--slurp").flatten(1)
+            end
+
+            def post(path, fields)
+              request(path, "--method", "POST", *fields.flat_map { |k, v| ["-f", "#{k}=#{v}"] })
+            end
+
+            def merge(path, head)
+              request(path, "--method", "PUT", "-f", "sha=#{head}", "-f", "merge_method=squash")
+            end
+
+            private
+
+            def request(path, *args)
+              out, _, status = Open3.capture3("gh", "api", "-H", "Accept: application/vnd.github+json", path, *args)
+              raise "GitHub API request failed; no further merge attempt" unless status.success?
+              JSON.parse(out)
+            end
+          end
+
+          class TrustedMerge
+            LABEL = "auto-merge"
+            BLOCK = "do-not-merge"
+            INVALIDATING = %w[convert_to_draft converted_to_draft ready_for_review closed reopened base_ref_changed head_ref_force_pushed].freeze
+            ACTIONS_APP = 15368
+
+            def initialize(api, repo, bot, actors)
+              raise "Invalid repository" unless repo.match?(%r{\A[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\z})
+              raise "Configure a dedicated approval bot login" unless bot.match?(/\A[a-zA-Z0-9-]+\[bot\]\z/)
+              raise "Configure a nonempty JSON actor allowlist" unless actors.is_a?(Array) && !actors.empty? &&
+                actors.all? { |a| a.is_a?(String) && a.match?(/\A[a-zA-Z0-9-]+(?:\[bot\])?\z/) }
+              @api, @repo, @bot, @actors = api, repo, bot.downcase, actors.map(&:downcase)
+              @root = "repos/#{repo}"
+            end
+
+            def handle(event_name, event)
+              case event_name
+              when "pull_request_target"
+                return unless event["action"] == "labeled" && event.dig("label", "name") == LABEL
+                sender = event.dig("sender", "login").to_s.downcase
+                return unless @actors.include?(sender)
+                pr = event.fetch("pull_request")
+                process(pr.fetch("number"), pr.dig("head", "sha"), sender)
+              when "workflow_run"
+                run = event.fetch("workflow_run")
+                return unless run["event"] == "pull_request" && run["conclusion"] == "success"
+                return unless run.dig("head_repository", "full_name").to_s.casecmp?(@repo)
+                head = run.fetch("head_sha")
+                branch = run.fetch("head_branch")
+                return unless valid_head?(head) && branch.is_a?(String)
+                query = URI.encode_www_form(state: "open", head: "#{@repo.split('/').first}:#{branch}", per_page: 100)
+                @api.all("#{@root}/pulls?#{query}").each do |pr|
+                  next unless pr.dig("head", "sha") == head
+                  process(pr.fetch("number"), head)
+                end
+              end
+            end
+
+            private
+
+            def valid_head?(head)
+              head.is_a?(String) && head.match?(/\A[0-9a-f]{40}\z/)
+            end
+
+            def eligible?(pr, head, base)
+              pr["state"] == "open" && pr["draft"] == false &&
+                pr.dig("head", "repo", "full_name").to_s.casecmp?(@repo) &&
+                pr.dig("base", "repo", "full_name").to_s.casecmp?(@repo) &&
+                pr.dig("head", "sha") == head && pr.dig("base", "ref") == base &&
+                pr.fetch("labels").any? { |l| l["name"] == LABEL } &&
+                pr.fetch("labels").none? { |l| l["name"] == BLOCK } &&
+                pr["auto_merge"].nil?
+            end
+
+            def gate_required?(base)
+              rules = @api.get("#{@root}/rules/branches/#{URI.encode_www_form_component(base)}")
+              rules.any? do |rule|
+                p = rule["parameters"] || {}
+                rule["type"] == "required_status_checks" &&
+                  p["strict_required_status_checks_policy"] == true &&
+                  Array(p["required_status_checks"]).any? { |c| c["context"] == "CI Gate" && c["integration_id"] == ACTIONS_APP }
+              end
+            end
+
+            def approval_event(number)
+              events = @api.all("#{@root}/issues/#{number}/timeline?per_page=100")
+              latest = events.reverse.find do |e|
+                INVALIDATING.include?(e["event"]) ||
+                  (%w[labeled unlabeled].include?(e["event"]) && [LABEL, BLOCK].include?(e.dig("label", "name")))
+              end
+              return unless latest && latest["event"] == "labeled" && latest.dig("label", "name") == LABEL
+              return unless @actors.include?(latest.dig("actor", "login").to_s.downcase)
+              return unless latest["id"].is_a?(Integer)
+              latest
+            end
+
+            def marker(number, head, base, event)
+              "KyrboForge auto-merge approval v1\npr=#{number}\nhead=#{head}\nbase=#{base}\nlabel_event=#{event.fetch('id')}"
+            end
+
+            def bot_comment?(comment, body)
+              comment["body"] == body && comment.dig("user", "type") == "Bot" &&
+                comment.dig("user", "login").to_s.downcase == @bot
+            end
+
+            def approved?(number, body)
+              @api.all("#{@root}/issues/#{number}/comments?per_page=100").any? { |c| bot_comment?(c, body) }
+            end
+
+            def gate_passed?(head)
+              pages = @api.all("#{@root}/commits/#{head}/check-runs?check_name=CI%20Gate&filter=latest&per_page=100")
+              checks = pages.flat_map { |page| page.fetch("check_runs") }.select do |check|
+                check["name"] == "CI Gate" && check["head_sha"] == head && check.dig("app", "id") == ACTIONS_APP
+              end
+              !checks.empty? && checks.all? { |check| check["status"] == "completed" && check["conclusion"] == "success" }
+            end
+
+            def process(number, head, sender = nil)
+              return unless number.is_a?(Integer) && number.positive? && valid_head?(head)
+              base = @api.get(@root).fetch("default_branch")
+              return unless base.is_a?(String) && !base.empty?
+              path = "#{@root}/pulls/#{number}"
+              return unless eligible?(@api.get(path), head, base)
+              return unless gate_required?(base)
+              event = approval_event(number)
+              return unless event
+              body = marker(number, head, base, event)
+              if sender
+                return unless event.dig("actor", "login").to_s.downcase == sender
+                unless approved?(number, body)
+                  created = @api.post("#{@root}/issues/#{number}/comments", "body" => body)
+                  raise "Approval app identity does not match configured bot" unless bot_comment?(created, body)
+                end
+              end
+              return unless approved?(number, body)
+              return unless gate_passed?(head)
+
+              # Re-read live state/approval before the conditional merge. GitHub
+              # enforces all required checks/reviews; no admin bypass is used.
+              return unless gate_required?(base)
+              return unless eligible?(@api.get(path), head, base)
+              latest = approval_event(number)
+              return unless latest && latest["id"] == event["id"]
+              return unless approved?(number, body)
+              result = @api.merge("#{path}/merge", head)
+              raise "GitHub did not merge PR; review branch protections and retry by relabeling" unless result["merged"] == true
+              puts "Merged PR ##{number} at approved head #{head}"
+            end
+          end
+
+          if $PROGRAM_NAME == __FILE__
+            api = GitHub.new
+            policy = TrustedMerge.new(api, ENV.fetch("GITHUB_REPOSITORY"), ENV.fetch("APPROVAL_BOT"), JSON.parse(ENV.fetch("ALLOWED_ACTORS")))
+            policy.handle(ENV.fetch("GITHUB_EVENT_NAME"), JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH"))))
+          end
+          RUBY
