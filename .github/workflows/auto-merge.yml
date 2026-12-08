@@ -267,6 +267,11 @@ jobs:
               intent = sync_marker(number, head, base, event, target)
               return if approved?(number, intent)
               record(number, intent)
+              latest = approval_event(number)
+              return unless latest && latest["id"] == event["id"] &&
+                eligible?(@api.get(path), head, base) &&
+                approved?(number, marker(number, head, base, event)) &&
+                current_base(base) == target && gate_required?(base)
               @api.update_branch("#{path}/update-branch", head)
               puts "Requested update branch for PR ##{number}; wait for new head and CI"
             end
