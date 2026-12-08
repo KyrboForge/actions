@@ -271,7 +271,10 @@ and `do-not-merge` labels in each opted-in repo.
 ### Caller
 
 Add a small caller to each repository after the shared workflow is merged.
-Pin the merged SHA as usual. Replace the CI workflow name for Homebrew with
+Pin the merged SHA as usual. The first caller installation needs a normal
+review and merge: a label cannot activate a workflow that is not yet on the
+default branch. After installation, apply the label to a new reviewed PR.
+Replace the CI workflow name for Homebrew with
 `Homebrew CI` (it must exactly match the workflow's top-level name).
 
 ```yaml
