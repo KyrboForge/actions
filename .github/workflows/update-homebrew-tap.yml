@@ -90,6 +90,7 @@ jobs:
           export PACKAGE="${PACKAGE,,}"
           [[ "$PACKAGE" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] ||
             { echo "::error::Invalid formula name"; exit 1; }
+          echo "PACKAGE=$PACKAGE" >> "$GITHUB_ENV"
           export BINARY="${BINARY:-$PACKAGE}"
           [[ "$BINARY" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] ||
             { echo "::error::Invalid executable name"; exit 1; }
