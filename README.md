@@ -235,6 +235,98 @@ Renovate. Major updates and exceptions need an intentional review.
 The hosted app is configured separately from our GitHub Actions; no hosted
 service credentials or privileged workflow are required for its discovery.
 
+## Trusted label auto-merge
+
+This is an opt-in alternative to native persistent auto-merge for reviewed
+PRs. The `auto-merge` label is an explicit merge request; only actors on a
+configured allowlist can authorize it. The automation records the exact PR
+head SHA and label event in a comment authored by a dedicated GitHub App.
+When the required CI Gate passes, it requests a normal squash merge with
+that SHA as a precondition. It never uses an administrator override.
+
+### Organization setup
+
+Create a **separate** GitHub App for trusted merges (do not reuse the release
+App, which has ruleset bypass in some repositories). Repository permissions:
+Contents read/write, Pull requests read/write, Metadata read-only. Install
+only on opted-in repositories and do not add the App to any ruleset bypass
+list. No subscription or webhook server is needed; Actions uses short-lived
+installation tokens. Provide these Actions settings to opted-in repositories:
+
+- variable `AUTO_MERGE_APP_CLIENT_ID`: App client ID;
+- secret `AUTO_MERGE_APP_PRIVATE_KEY`: App private key;
+- variable `AUTO_MERGE_APP_BOT`: exact App bot login, e.g.
+  `kyrboforge-merge[bot]` (replace with your actual App login);
+- variable `AUTO_MERGE_ACTORS`: JSON array of authorized GitHub logins, e.g.
+  `["Obryko"]`. Add the exact authenticated ForgeBot/connector login only
+  once it is known and explicitly approved. Do not authorize all bots.
+
+Require a strict, up-to-date **CI Gate** check from GitHub Actions on the
+default branch, with no bypass for the merge App. Existing required reviews,
+thread resolution, code scanning, and other rules stay in force. This
+workflow uses the normal merge endpoint, so native "Allow auto-merge" need
+not be enabled for this particular label mechanism. Create `auto-merge`
+and `do-not-merge` labels in each opted-in repo.
+
+### Caller
+
+Add a small caller to each repository after the shared workflow is merged.
+Pin the merged SHA as usual. Replace the CI workflow name for Homebrew with
+`Homebrew CI` (it must exactly match the workflow's top-level name).
+
+```yaml
+name: Trusted auto-merge
+on:
+  pull_request_target:
+    types: [labeled]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    uses: KyrboForge/actions/.github/workflows/auto-merge.yml@<merged-sha> # main
+    with:
+      client-id: ${{ vars.AUTO_MERGE_APP_CLIENT_ID }}
+      bot-login: ${{ vars.AUTO_MERGE_APP_BOT }}
+      allowed-actors: ${{ vars.AUTO_MERGE_ACTORS || '["Obryko"]' }}
+    secrets:
+      app-private-key: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
+```
+
+Never checkout PR code or run its scripts in this privileged caller. The
+reusable workflow only uses the API, not untrusted code or artifacts.
+
+### Semantics and limitations
+
+- Add `auto-merge` after reviewing the current PR head. If CI has not yet
+  passed, the bot records approval and re-evaluates on a successful PR CI
+  workflow completion. No polling, direct push, or persistent native
+  auto-merge request.
+- A different head, removal/reapplication of the approval label, a
+  `do-not-merge` label, draft conversion, or other relevant timeline
+  changes invalidate the old approval. Remove and re-add `auto-merge`
+  after reviewing a new head. The existing label alone is insufficient.
+- Only open, non-draft, same-repository PRs targeting the default branch
+  qualify. An existing native auto-merge request is left alone. Fork PRs
+  require manual handling.
+- The API re-reads current labels/timeline and uses a SHA-conditional
+  merge, which prevents merging a changed head. Label changes and the
+  merge request cannot be one atomic API transaction: a very narrow
+  concurrent revocation race remains. Use branch protection or close the
+  PR to block a merge urgently. The label mechanism does not cancel
+  independent Renovate or release native auto-merge requests.
+- A missing/unverifiable rule, missing exact-head check, or API error
+  fails closed. If required reviews become satisfied after CI, relabel
+  to retry. Check the workflow run and approval comment to troubleshoot.
+- Roll out in one pilot repo first with a synthetic PR and both passing
+  and failing CI. Confirm the dedicated App identity, required checks,
+  and that downstream push workflows run. Then expand via reviewable
+  caller PRs. No live merge is performed by contract tests.
+
 ## License
 
 Licensed under the [MIT License](LICENSE).
