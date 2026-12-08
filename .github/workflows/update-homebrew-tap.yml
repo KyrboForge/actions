@@ -19,6 +19,10 @@ on:
         description: Executable inside the archives (defaults to the package name)
         type: string
         default: ''
+      auto-merge:
+        description: Enable native squash auto-merge only with an enforced CI Gate
+        type: boolean
+        default: true
       allow-prerelease:
         type: boolean
         default: false
@@ -43,6 +47,10 @@ on:
         description: Executable inside the archives (defaults to the package name)
         type: string
         default: ''
+      auto-merge:
+        description: Enable native squash auto-merge only with an enforced CI Gate
+        type: boolean
+        default: true
       allow-prerelease:
         description: Allow prereleases until the first stable formula version
         type: boolean
@@ -222,6 +230,7 @@ jobs:
       - name: Publish the update branch and open a pull request
         if: steps.formula.outputs.changed == 'true'
         shell: bash
+        id: update-pr
         working-directory: ${{ runner.temp }}/homebrew-tap
         env:
           GH_TOKEN: ${{ steps.tap-token.outputs.token }}
@@ -236,6 +245,7 @@ jobs:
             git -c protocol.version=2 fetch --depth=1 origin "refs/heads/$branch"
             git show "FETCH_HEAD:$path" | cmp - "$path" ||
               { echo "::error::Existing update branch has different formula contents"; exit 1; }
+            expected_head="$(git rev-parse FETCH_HEAD)"
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -243,12 +253,66 @@ jobs:
             git commit -m "Update $PACKAGE to $TAG"
             gh auth setup-git
             git push origin "HEAD:refs/heads/$branch"
+            expected_head="$(git rev-parse HEAD)"
           fi
 
           if [[ -n "$existing" ]]; then
-            printf 'Existing formula update: %s\n' "$existing"
+            pr="$existing"
+            printf 'Existing formula update: %s\n' "$pr"
           else
-            gh pr create --repo "$TAP" --base main --head "$branch" \
+            pr="$(gh pr create --repo "$TAP" --base main --head "$branch" \
               --title "Update $PACKAGE to $TAG" \
-              --body "Updates the macOS ARM64 and x86_64 archives from https://github.com/KyrboForge/$PACKAGE/releases/tag/$TAG. Both archives were checked against the upstream SHA-256 manifest."
+              --body "Updates the macOS ARM64 and x86_64 archives from https://github.com/KyrboForge/$PACKAGE/releases/tag/$TAG. Both archives were checked against the upstream SHA-256 manifest.")"
+            printf 'Created formula update: %s\n' "$pr"
+          fi
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          echo "head=$expected_head" >> "$GITHUB_OUTPUT"
+
+      - name: Enable safe native auto-merge
+        if: steps.formula.outputs.changed == 'true' && inputs.auto-merge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.tap-token.outputs.token }}
+          PR: ${{ steps.update-pr.outputs.pr }}
+          EXPECTED_HEAD: ${{ steps.update-pr.outputs.head }}
+        run: |
+          set -euo pipefail
+
+          # Do not let an absent or misconfigured required check turn --auto
+          # into an unchecked immediate merge. Require an effective, strict
+          # ruleset check from the GitHub Actions integration.
+          if ! rules="$(gh api "repos/$TAP/rules/branches/main")" ||
+             ! jq -e 'any(.[]; .type == "required_status_checks" and
+                .parameters.strict_required_status_checks_policy == true and
+                any(.parameters.required_status_checks[]?;
+                  .context == "CI Gate" and .integration_id == 15368))' <<< "$rules" >/dev/null; then
+            echo "::warning::Auto-merge not enabled: main needs an enforced, up-to-date CI Gate from GitHub Actions. Review and merge the PR manually."
+            exit 0
+          fi
+
+          if [[ "$(gh api "repos/$TAP" --jq .allow_auto_merge)" != true ]]; then
+            echo "::warning::Auto-merge is disabled in the tap settings. Review and merge the PR manually."
+            exit 0
+          fi
+
+          branch="release/$PACKAGE-$TAG"
+          path="Formula/$PACKAGE.rb"
+          details="$(gh pr view "$PR" --repo "$TAP" --json number,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,autoMergeRequest)"
+          if ! jq -e --arg head "$EXPECTED_HEAD" --arg branch "$branch" '
+            .state == "OPEN" and (.isDraft | not) and (.isCrossRepository | not) and
+            .baseRefName == "main" and .headRefName == $branch and .headRefOid == $head
+          ' <<< "$details" >/dev/null; then
+            echo "::error::The release PR changed or is not the expected same-repository PR"
+            exit 1
+          fi
+          number="$(jq -er .number <<< "$details")"
+          files="$(gh api --paginate "repos/$TAP/pulls/$number/files" --jq '.[].filename')"
+          [[ "$files" == "$path" ]] || { echo "::error::Expected a formula-only PR"; exit 1; }
+
+          # This is native GitHub auto-merge, never a ruleset bypass.
+          # The verified head must still match when the request is made.
+          if jq -e '.autoMergeRequest != null' <<< "$details" >/dev/null; then
+            echo "Native auto-merge is already enabled."
+          else
+            gh pr merge "$number" --repo "$TAP" --auto --squash --match-head-commit "$EXPECTED_HEAD"
           fi
