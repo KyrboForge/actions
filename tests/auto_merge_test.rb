@@ -11,12 +11,18 @@ class TrustedMergeTest < Minitest::Test
   ROOT = "repos/#{REPO}"
   HEAD = "a" * 40
   NEXT = "b" * 40
+  BASE = "c" * 40
+  TARGET = "d" * 40
+  OLD_BLOB = "1" * 40
+  NEW_BLOB = "2" * 40
+  OTHER_BLOB = "3" * 40
   BOT = "test-merge[bot]"
   ACTOR = "Obryko"
 
   class FakeApi
     attr_accessor :pr, :rules, :events, :comments, :checks, :repo, :merge_response
-    attr_reader :merges, :posts
+    attr_accessor :base_sha, :comparison_base, :commits, :trees
+    attr_reader :merges, :posts, :updates
 
     def initialize
       @repo = { "default_branch" => "main" }
@@ -34,7 +40,11 @@ class TrustedMergeTest < Minitest::Test
       @comments = []
       @checks = [{ "name" => "CI Gate", "head_sha" => HEAD, "app" => { "id" => 15368 }, "status" => "completed", "conclusion" => "success" }]
       @merge_response = { "merged" => true }
-      @merges, @posts = [], []
+      @merges, @posts, @updates = [], [], []
+      @base_sha = BASE
+      @comparison_base = BASE
+      @commits = {}
+      @trees = {}
     end
 
     def get(path)
@@ -42,6 +52,13 @@ class TrustedMergeTest < Minitest::Test
       when ROOT then @repo
       when "#{ROOT}/pulls/1" then @pr
       when "#{ROOT}/rules/branches/main" then @rules
+      when "#{ROOT}/git/ref/heads/main" then { "object" => { "sha" => @base_sha } }
+      when /#{Regexp.escape(ROOT)}\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})\?per_page=1/
+        { "merge_base_commit" => { "sha" => @comparison_base } }
+      when /#{Regexp.escape(ROOT)}\/git\/commits\/([0-9a-f]{40})\z/
+        @commits.fetch(Regexp.last_match(1), { "parents" => [] })
+      when /#{Regexp.escape(ROOT)}\/git\/trees\/([0-9a-f]{40})\?recursive=1/
+        @trees.fetch(Regexp.last_match(1))
       else raise "Unexpected GET #{path}"
       end
     end
@@ -50,7 +67,7 @@ class TrustedMergeTest < Minitest::Test
       case path
       when "#{ROOT}/issues/1/timeline?per_page=100" then @events
       when "#{ROOT}/issues/1/comments?per_page=100" then @comments
-      when "#{ROOT}/commits/#{HEAD}/check-runs?check_name=CI%20Gate&filter=latest&per_page=100"
+      when /#{Regexp.escape(ROOT)}\/commits\/[0-9a-f]{40}\/check-runs\?check_name=CI%20Gate&filter=latest&per_page=100/
         [{ "check_runs" => @checks }]
       when /#{Regexp.escape(ROOT)}\/pulls\?/ then [@pr]
       else raise "Unexpected paginated GET #{path}"
@@ -63,6 +80,12 @@ class TrustedMergeTest < Minitest::Test
       comment = { "body" => fields.fetch("body"), "user" => { "login" => BOT, "type" => "Bot" } }
       @comments << comment
       comment
+    end
+
+    def update_branch(path, head)
+      raise "Unexpected update #{path}" unless path == "#{ROOT}/pulls/1/update-branch"
+      @updates << head
+      { "message" => "accepted" }
     end
 
     def merge(path, head)
@@ -193,6 +216,104 @@ class TrustedMergeTest < Minitest::Test
     label
     @api.comments.first["user"] = { "login" => ACTOR, "type" => "User" }
     ci
+    assert_empty @api.merges
+  end
+
+  def push
+    @policy.handle("push", { "ref" => "refs/heads/main", "repository" => { "default_branch" => "main" } })
+  end
+
+  def leaf(path, sha, mode = "100644")
+    { "path" => path, "sha" => sha, "mode" => mode, "type" => "blob" }
+  end
+
+  def commit_tree(commit, files, parents: [])
+    @api.commits[commit] = { "tree" => { "sha" => commit }, "parents" => parents.map { |sha| { "sha" => sha } } }
+    @api.trees[commit] = { "truncated" => false, "tree" => files }
+  end
+
+  def prepare_sync
+    @api.base_sha = TARGET
+    @api.comparison_base = BASE
+    commit_tree(BASE, [leaf("a.txt", OLD_BLOB)])
+    commit_tree(HEAD, [leaf("a.txt", NEW_BLOB)], parents: [BASE])
+    commit_tree(TARGET, [leaf("a.txt", OLD_BLOB), leaf("unrelated.txt", OTHER_BLOB)], parents: [BASE])
+    commit_tree(NEXT, [leaf("a.txt", NEW_BLOB), leaf("unrelated.txt", OTHER_BLOB)], parents: [HEAD, TARGET])
+  end
+
+  def finish_sync
+    @api.pr["head"]["sha"] = NEXT
+    @api.checks = [{ "name" => "CI Gate", "head_sha" => NEXT, "app" => { "id" => 15368 }, "status" => "completed", "conclusion" => "success" }]
+    # The old-head comparison still has BASE as its merge base; the
+    # updated head contains TARGET. Fake only this exact comparison.
+    api = @api
+    api.define_singleton_method(:get) do |path|
+      if path == "#{ROOT}/compare/#{TARGET}...#{NEXT}?per_page=1"
+        { "merge_base_commit" => { "sha" => TARGET } }
+      else
+        super(path)
+      end
+    end
+    ci(head: NEXT)
+  end
+
+  def test_clean_update_carries_exact_approved_delta
+    prepare_sync
+    label
+    assert_equal [HEAD], @api.updates
+    assert_empty @api.merges
+    push
+    assert_equal [HEAD], @api.updates
+    finish_sync
+    assert_equal [NEXT], @api.merges
+  end
+
+  def test_base_push_updates_approved_branch_while_ci_pending
+    @api.checks = []
+    label
+    assert_empty @api.updates
+    prepare_sync
+    push
+    assert_equal [HEAD], @api.updates
+  end
+
+  def test_conflict_requires_manual_resolution
+    prepare_sync
+    @api.pr["mergeable"] = false
+    label
+    assert_empty @api.updates
+    assert_empty @api.merges
+  end
+
+  def test_modified_diff_or_mode_requires_new_review
+    prepare_sync
+    label
+    @api.trees[NEXT]["tree"][0]["mode"] = "100755"
+    finish_sync
+    assert_empty @api.merges
+  end
+
+  def test_unrelated_head_without_requested_parents_is_not_approved
+    prepare_sync
+    label
+    @api.commits[NEXT]["parents"] = [{ "sha" => HEAD }]
+    finish_sync
+    assert_empty @api.merges
+  end
+
+  def test_truncated_tree_fails_closed
+    prepare_sync
+    label
+    @api.trees[NEXT]["truncated"] = true
+    assert_raises(RuntimeError) { finish_sync }
+    assert_empty @api.merges
+  end
+
+  def test_block_after_sync_intent_prevents_merge
+    prepare_sync
+    label
+    @api.pr["labels"] << { "name" => "do-not-merge" }
+    finish_sync
     assert_empty @api.merges
   end
 
