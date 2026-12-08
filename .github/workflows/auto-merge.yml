@@ -28,7 +28,9 @@ jobs:
        github.event.label.name == 'auto-merge') ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.conclusion == 'success')
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'push' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -40,6 +42,7 @@ jobs:
           private-key: ${{ secrets.app-private-key }}
           permission-contents: write
           permission-pull-requests: write
+          permission-checks: read
 
       - name: Evaluate trusted approval and merge exact head
         env:
@@ -53,6 +56,7 @@ jobs:
           require "json"
           require "open3"
           require "uri"
+          require "digest"
 
           class GitHub
             def get(path)
@@ -65,6 +69,10 @@ jobs:
 
             def post(path, fields)
               request(path, "--method", "POST", *fields.flat_map { |k, v| ["-f", "#{k}=#{v}"] })
+            end
+
+            def update_branch(path, head)
+              request(path, "--method", "PUT", "-f", "expected_head_sha=#{head}")
             end
 
             def merge(path, head)
@@ -103,6 +111,14 @@ jobs:
                 return unless @actors.include?(sender)
                 pr = event.fetch("pull_request")
                 process(pr.fetch("number"), pr.dig("head", "sha"), sender)
+              when "push"
+                base = event.dig("repository", "default_branch")
+                return unless base.is_a?(String) && event["ref"] == "refs/heads/#{base}"
+                query = URI.encode_www_form(state: "open", base: base, per_page: 100)
+                @api.all("#{@root}/pulls?#{query}").each do |pr|
+                  next unless Array(pr["labels"]).any? { |label| label["name"] == LABEL }
+                  process(pr.fetch("number"), pr.dig("head", "sha"))
+                end
               when "workflow_run"
                 run = event.fetch("workflow_run")
                 return unless run["event"] == "pull_request" && run["conclusion"] == "success"
@@ -165,8 +181,99 @@ jobs:
                 comment.dig("user", "login").to_s.downcase == @bot
             end
 
+            def comments(number)
+              @api.all("#{@root}/issues/#{number}/comments?per_page=100")
+            end
+
             def approved?(number, body)
-              @api.all("#{@root}/issues/#{number}/comments?per_page=100").any? { |c| bot_comment?(c, body) }
+              comments(number).any? { |c| bot_comment?(c, body) }
+            end
+
+            def record(number, body)
+              return if approved?(number, body)
+              created = @api.post("#{@root}/issues/#{number}/comments", "body" => body)
+              raise "Approval app identity does not match configured bot" unless bot_comment?(created, body)
+            end
+
+            # Both tree IDs and commits are immutable. Compare complete leaf
+            # entries including modes, types and blob IDs (binary/renames too).
+            # Never rely on truncated textual patches or execute PR code.
+            def tree(commit)
+              raise "Invalid commit" unless valid_head?(commit)
+              id = @api.get("#{@root}/git/commits/#{commit}").dig("tree", "sha")
+              raise "Invalid tree ID" unless valid_head?(id)
+              data = @api.get("#{@root}/git/trees/#{id}?recursive=1")
+              raise "Incomplete git tree" unless data["truncated"] == false && data["tree"].is_a?(Array)
+              result = {}
+              data["tree"].each do |entry|
+                next if entry["type"] == "tree"
+                path = entry["path"]
+                raise "Invalid tree entry" unless path.is_a?(String) && !result.key?(path) &&
+                  valid_head?(entry["sha"]) && %w[blob commit].include?(entry["type"]) &&
+                  entry["mode"].is_a?(String)
+                result[path] = [entry["mode"], entry["type"], entry["sha"]]
+              end
+              result
+            end
+
+            def merge_base(base, head)
+              raise "Invalid comparison" unless valid_head?(base) && valid_head?(head)
+              sha = @api.get("#{@root}/compare/#{base}...#{head}?per_page=1").dig("merge_base_commit", "sha")
+              raise "Cannot establish merge base" unless valid_head?(sha)
+              sha
+            end
+
+            def delta(base, head)
+              before, after = tree(base), tree(head)
+              changed = (before.keys | after.keys).sort.filter_map do |path|
+                [path, before[path], after[path]] if before[path] != after[path]
+              end
+              Digest::SHA256.hexdigest(JSON.generate(changed))
+            end
+
+            def sync_marker(number, head, base, event, target)
+              "KyrboForge auto-merge sync v1\npr=#{number}\nhead=#{head}\nbase=#{base}\nlabel_event=#{event.fetch('id')}\ntarget=#{target}"
+            end
+
+            # Transfer an approval only across the exact two-parent update
+            # requested by this app and only if the entire PR delta is equal.
+            def carry_approval(number, head, base, event)
+              parents = @api.get("#{@root}/git/commits/#{head}").fetch("parents").map { |p| p.fetch("sha") }
+              return false unless parents.size == 2 && parents.all? { |p| valid_head?(p) } && parents.uniq.size == 2
+              old, target = parents
+              return false unless approved?(number, marker(number, old, base, event))
+              return false unless approved?(number, sync_marker(number, old, base, event, target))
+              return false unless delta(merge_base(target, old), old) == delta(target, head)
+              record(number, marker(number, head, base, event))
+              true
+            end
+
+            def current_base(base)
+              value = @api.get("#{@root}/git/ref/heads/#{URI.encode_www_form_component(base)}").dig("object", "sha")
+              raise "Cannot establish current base" unless valid_head?(value)
+              value
+            end
+
+            def synchronize(number, head, base, event, path, target)
+              pr = @api.get(path)
+              return unless eligible?(pr, head, base)
+              latest = approval_event(number)
+              return unless latest && latest["id"] == event["id"] && approved?(number, marker(number, head, base, event))
+              return unless gate_required?(base) && current_base(base) == target
+              if pr["mergeable"] == false || pr["mergeable_state"] == "dirty"
+                puts "::warning::PR ##{number} has conflicts; resolve manually and reapprove"
+                return
+              end
+              intent = sync_marker(number, head, base, event, target)
+              return if approved?(number, intent)
+              record(number, intent)
+              latest = approval_event(number)
+              return unless latest && latest["id"] == event["id"] &&
+                eligible?(@api.get(path), head, base) &&
+                approved?(number, marker(number, head, base, event)) &&
+                current_base(base) == target && gate_required?(base)
+              @api.update_branch("#{path}/update-branch", head)
+              puts "Requested update branch for PR ##{number}; wait for new head and CI"
             end
 
             def gate_passed?(head)
@@ -189,12 +296,17 @@ jobs:
               body = marker(number, head, base, event)
               if sender
                 return unless event.dig("actor", "login").to_s.downcase == sender
-                unless approved?(number, body)
-                  created = @api.post("#{@root}/issues/#{number}/comments", "body" => body)
-                  raise "Approval app identity does not match configured bot" unless bot_comment?(created, body)
-                end
+                record(number, body)
+              elsif !approved?(number, body)
+                return unless carry_approval(number, head, base, event)
               end
               return unless approved?(number, body)
+
+              target = current_base(base)
+              if merge_base(target, head) != target
+                synchronize(number, head, base, event, path, target)
+                return
+              end
               return unless gate_passed?(head)
 
               # Re-read live state/approval before the conditional merge. GitHub
@@ -204,6 +316,7 @@ jobs:
               latest = approval_event(number)
               return unless latest && latest["id"] == event["id"]
               return unless approved?(number, body)
+              return unless current_base(base) == target && gate_passed?(head)
               result = @api.merge("#{path}/merge", head)
               raise "GitHub did not merge PR; review branch protections and retry by relabeling" unless result["merged"] == true
               puts "Merged PR ##{number} at approved head #{head}"
