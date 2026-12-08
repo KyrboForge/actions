@@ -40,7 +40,6 @@ jobs:
           private-key: ${{ secrets.app-private-key }}
           permission-contents: write
           permission-pull-requests: write
-          permission-issues: write
 
       - name: Evaluate trusted approval and merge exact head
         env:
