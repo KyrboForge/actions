@@ -1,28 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended",
-    "helpers:pinGitHubActionDigests"
+    "github>KyrboForge/actions:renovate-preset"
   ],
-  "platformAutomerge": false,
-  "automergeType": "pr",
-  "ignoreTests": false,
   "packageRules": [
     {
-      "description": "Automerge non-major updates (including 0.x minor) after CI passes",
-      "matchUpdateTypes": [
-        "patch",
-        "minor",
-        "pin",
-        "pinDigest",
-        "digest"
-      ],
-      "automerge": true
-    },
-    {
-      "description": "Leave major updates for manual review",
-      "matchUpdateTypes": [
-        "major"
+      "description": "Require manual merge until a strict required CI Gate is enforced",
+      "matchPackageNames": [
+        "*"
       ],
       "automerge": false
     }
