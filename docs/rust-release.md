@@ -90,3 +90,11 @@ before retrying; the action does not overwrite published assets.
   Remove obsolete inline steps as part of the migration, not beforehand.
 - Keep existing release assets immutable. Do not remove historical tags or
   releases. Delete only merged, obsolete branches after confirming their status.
+
+## Homebrew promotion
+
+The shared tap updater requests native squash auto-merge only when the tap
+requires an up-to-date `CI Gate` from GitHub Actions. If protection cannot
+be verified, the generated formula PR remains available for manual review.
+The trusted-label merge App is separate from the release App; do not grant
+it the release automation bypass.
