@@ -248,7 +248,7 @@ that SHA as a precondition. It never uses an administrator override.
 
 Create a **separate** GitHub App for trusted merges (do not reuse the release
 App, which has ruleset bypass in some repositories). Repository permissions:
-Contents read/write, Pull requests read/write, Metadata read-only. Install
+Contents read/write, Pull requests read/write, Checks read-only, Metadata read-only. Install
 only on opted-in repositories and do not add the App to any ruleset bypass
 list. No subscription or webhook server is needed; Actions uses short-lived
 installation tokens. Provide these Actions settings to opted-in repositories:
@@ -282,6 +282,8 @@ on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -304,12 +306,21 @@ reusable workflow only uses the API, not untrusted code or artifacts.
 
 - Add `auto-merge` after reviewing the current PR head. If CI has not yet
   passed, the bot records approval and re-evaluates on a successful PR CI
-  workflow completion. No polling, direct push, or persistent native
-  auto-merge request.
+  workflow completion or a default-branch push. No polling, direct push to
+  main, or persistent native auto-merge request.
 - A different head, removal/reapplication of the approval label, a
   `do-not-merge` label, draft conversion, or other relevant timeline
   changes invalidate the old approval. Remove and re-add `auto-merge`
   after reviewing a new head. The existing label alone is insufficient.
+  Exception: a GitHub update-branch operation explicitly requested by this
+  App for the previously approved head can carry approval only when the
+  resulting commit has the expected two parents and the full Git tree delta
+  against the new base is identical to the approved delta (paths, blob IDs,
+  file modes and types). A new CI Gate must pass. Conflicts, overlapping
+  changes that alter the delta, unexpected parents, or incomplete trees
+  require human review. The sync-intent comment makes a failed update
+  non-retrying for the same head/base/label event; relabel after resolution.
+  Independently managed Renovate and release native requests are untouched.
 - Only open, non-draft, same-repository PRs targeting the default branch
   qualify. An existing native auto-merge request is left alone. Fork PRs
   require manual handling.
