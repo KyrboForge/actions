@@ -70,8 +70,8 @@ already present in the tap is a no-op.
 Native squash auto-merge is enabled by default (`auto-merge: false` opts out).
 The workflow only requests it after verifying the exact same-repository release
 PR/head and a formula-only diff. It requires the tap's active branch ruleset to
-require **CI Gate** from GitHub Actions (integration ID 15368), with strict
-up-to-date checks, and repository **Allow auto-merge** enabled. If the required
+require **CI Gate** from GitHub Actions (integration ID 15368), and
+repository **Allow auto-merge** enabled. Strict or loose checks are supported. If the required
 rules cannot be verified or the setting is off, the workflow leaves the PR for
 manual merge and emits a warning. A missing ruleset must never become an
 unchecked merge. Do not grant the release App a bypass for the tap CI rule.
@@ -223,7 +223,7 @@ allows Renovate-managed PR automerge for ordinary patch/minor/pin/digest
 updates only after tests pass. Major and pre-1.0 minor updates stay manual.
 Repository-specific configuration remains possible. Do not enable this
 preset before confirming that the repository's CI runs on dependency PRs,
-the required CI Gate is enforced with up-to-date checks, and the Renovate
+the required CI Gate is enforced, and the Renovate
 App has no bypass. Repositories without adequate CI should use
 `config:recommended` with automerge disabled until qualified.
 
@@ -261,7 +261,7 @@ installation tokens. Provide these Actions settings to opted-in repositories:
   `["Obryko"]`. Add the exact authenticated ForgeBot/connector login only
   once it is known and explicitly approved. Do not authorize all bots.
 
-Require a strict, up-to-date **CI Gate** check from GitHub Actions on the
+Require an enforced **CI Gate** check from GitHub Actions on the
 default branch, with no bypass for the merge App. Existing required reviews,
 thread resolution, code scanning, and other rules stay in force. This
 workflow uses the normal merge endpoint, so native "Allow auto-merge" need
@@ -344,3 +344,7 @@ reusable workflow only uses the API, not untrusted code or artifacts.
 ## License
 
 Licensed under the [MIT License](LICENSE).
+
+### CI cost policy and migration
+
+Loose required checks are supported; keep `CI Gate` from GitHub Actions (15368), no bypass, and all other protections. With loose checks, trusted merge does not synchronize branches merely because main advanced; strict rules still synchronize during rollout. GitHub rejects conflicts and enforces all required checks/reviews. Loose checks do not prove compatibility with later main changes. The Renovate preset batches patch updates, limits parallel PRs/branches and uses `rebaseWhen: conflicted`; strict repositories must override this until migrated. Keep `platformAutomerge: false` and manual review for major and zero-major minor upgrades. Merge the shared policy, update consumers to a merged SHA, then disable only the up-to-date toggle. PR CI remains mandatory; manual CI on main is available. Release builds must still validate tags and assets; do not rerun full unit tests by default.

@@ -150,14 +150,20 @@ jobs:
                 pr["auto_merge"].nil?
             end
 
-            def gate_required?(base)
+            def gate_policy(base)
               rules = @api.get("#{@root}/rules/branches/#{URI.encode_www_form_component(base)}")
-              rules.any? do |rule|
+              matching = rules.select do |rule|
                 p = rule["parameters"] || {}
                 rule["type"] == "required_status_checks" &&
-                  p["strict_required_status_checks_policy"] == true &&
                   Array(p["required_status_checks"]).any? { |c| c["context"] == "CI Gate" && c["integration_id"] == ACTIONS_APP }
               end
+              return nil if matching.empty?
+              # Strict mode remains supported during rollout; loose mode never updates a PR.
+              rules.any? { |r| r["type"] == "required_status_checks" && r.dig("parameters", "strict_required_status_checks_policy") == true } ? :strict : :loose
+            end
+
+            def gate_required?(base)
+              !gate_policy(base).nil?
             end
 
             def approval_event(number)
@@ -259,7 +265,7 @@ jobs:
               return unless eligible?(pr, head, base)
               latest = approval_event(number)
               return unless latest && latest["id"] == event["id"] && approved?(number, marker(number, head, base, event))
-              return unless gate_required?(base) && current_base(base) == target
+              return unless gate_policy(base) == :strict && current_base(base) == target
               if pr["mergeable"] == false || pr["mergeable_state"] == "dirty"
                 puts "::warning::PR ##{number} has conflicts; resolve manually and reapprove"
                 return
@@ -271,7 +277,7 @@ jobs:
               return unless latest && latest["id"] == event["id"] &&
                 eligible?(@api.get(path), head, base) &&
                 approved?(number, marker(number, head, base, event)) &&
-                current_base(base) == target && gate_required?(base)
+                current_base(base) == target && gate_policy(base) == :strict
               @api.update_branch("#{path}/update-branch", head)
               puts "Requested update branch for PR ##{number}; wait for new head and CI"
             end
@@ -302,10 +308,17 @@ jobs:
               end
               return unless approved?(number, body)
 
-              target = current_base(base)
-              if merge_base(target, head) != target
-                synchronize(number, head, base, event, path, target)
-                return
+              policy = gate_policy(base)
+              return unless policy
+              pr = @api.get(path)
+              return if pr["mergeable"] == false || pr["mergeable_state"] == "dirty"
+              target = nil
+              if policy == :strict
+                target = current_base(base)
+                if merge_base(target, head) != target
+                  synchronize(number, head, base, event, path, target)
+                  return
+                end
               end
               return unless gate_passed?(head)
 
@@ -316,7 +329,8 @@ jobs:
               latest = approval_event(number)
               return unless latest && latest["id"] == event["id"]
               return unless approved?(number, body)
-              return unless current_base(base) == target && gate_passed?(head)
+              return unless gate_policy(base) == policy && gate_passed?(head)
+              return if policy == :strict && current_base(base) != target
               result = @api.merge("#{path}/merge", head)
               raise "GitHub did not merge PR; review branch protections and retry by relabeling" unless result["merged"] == true
               puts "Merged PR ##{number} at approved head #{head}"

@@ -5,7 +5,7 @@
   ],
   "packageRules": [
     {
-      "description": "Require manual merge until a strict required CI Gate is enforced",
+      "description": "Require manual merge until repository CI Gate policy is verified",
       "matchPackageNames": [
         "*"
       ],

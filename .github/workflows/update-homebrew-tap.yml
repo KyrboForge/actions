@@ -280,14 +280,13 @@ jobs:
           set -euo pipefail
 
           # Do not let an absent or misconfigured required check turn --auto
-          # into an unchecked immediate merge. Require an effective, strict
+          # into an unchecked immediate merge. Require an effective
           # ruleset check from the GitHub Actions integration.
           if ! rules="$(gh api "repos/$TAP/rules/branches/main")" ||
              ! jq -e 'any(.[]; .type == "required_status_checks" and
-                .parameters.strict_required_status_checks_policy == true and
                 any(.parameters.required_status_checks[]?;
                   .context == "CI Gate" and .integration_id == 15368))' <<< "$rules" >/dev/null; then
-            echo "::warning::Auto-merge not enabled: main needs an enforced, up-to-date CI Gate from GitHub Actions. Review and merge the PR manually."
+            echo "::warning::Auto-merge not enabled: main needs an enforced CI Gate from GitHub Actions. Review and merge the PR manually."
             exit 0
           fi
 

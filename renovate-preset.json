@@ -22,6 +22,42 @@
       "groupName": "KyrboForge shared actions"
     },
     {
+      "description": "Batch cargo patch updates",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "groupName": "cargo patch updates"
+    },
+    {
+      "description": "Batch npm patch updates",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "groupName": "npm patch updates"
+    },
+    {
+      "description": "Batch third-party action patch and digest updates",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "!KyrboForge/actions",
+        "!KyrboForge/actions/**"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "digest",
+        "pinDigest"
+      ],
+      "groupName": "third-party GitHub Actions updates"
+    },
+    {
       "description": "Automerge non-major updates only after Renovate sees passing tests",
       "matchUpdateTypes": [
         "patch",
@@ -47,5 +83,9 @@
       ],
       "automerge": false
     }
-  ]
+  ],
+  "prConcurrentLimit": 3,
+  "branchConcurrentLimit": 3,
+  "prHourlyLimit": 2,
+  "rebaseWhen": "conflicted"
 }
