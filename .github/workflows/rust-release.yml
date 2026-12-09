@@ -51,6 +51,14 @@ on:
       smoke-version:
         type: boolean
         default: true
+      cache-release:
+        description: Restore trusted release dependency cache on tag pushes (root workspace only).
+        type: boolean
+        default: false
+      warm-cache-only:
+        description: Build release dependencies on trusted default branch without packaging or uploading.
+        type: boolean
+        default: false
       tests-already-validated:
         description: Only true if a successful upstream job tested this exact release revision across all supported native platforms.
         type: boolean
@@ -69,12 +77,27 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
     steps:
+      - if: inputs.warm-cache-only
+        name: Require trusted default branch for warm-up
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          MANIFEST: ${{ inputs.manifest-path }}
+        run: |
+          set -euo pipefail
+          [[ -n "$DEFAULT_BRANCH" && "$REF" == "refs/heads/$DEFAULT_BRANCH" ]] || exit 1
+          case "$EVENT" in push|schedule|workflow_dispatch) ;; *) exit 1 ;; esac
+          case "$MANIFEST" in ''|Cargo.toml) ;; *) echo "::error::Warm-up supports root Cargo workspace only"; exit 1 ;; esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@0f59052b4081bf92d302ba630657258902a98e79 # main
+      - uses: $/setup-rust
         with:
-          cache: 'false'
+          cache: ${{ (inputs.warm-cache-only || (inputs.cache-release && github.event_name == 'push' && github.ref_type == 'tag')) && (inputs.manifest-path == '' || inputs.manifest-path == 'Cargo.toml') && 'true' || 'false' }}
+          cache-policy: ${{ inputs.warm-cache-only && 'trusted' || 'restore-only' }}
+          shared-cache-key: release-v1-${{ matrix.target }}-${{ fromJSON(inputs.runner-overrides)[matrix.target] || matrix.runner }}-${{ inputs.binary }}-${{ inputs.package }}-${{ inputs.features }}-${{ inputs.all-features }}-${{ inputs.no-default-features }}
       # $/ resolves in this reusable workflow's repository at its own commit.
       - uses: $/build-rust-binary
         with:
@@ -85,8 +108,8 @@ jobs:
           features: ${{ inputs.features }}
           all-features: ${{ inputs.all-features && 'true' || 'false' }}
           no-default-features: ${{ inputs.no-default-features && 'true' || 'false' }}
-          test: ${{ inputs.tests-already-validated && 'false' || 'true' }}
-      - if: inputs.third-party-notices != 'off'
+          test: ${{ (inputs.warm-cache-only || inputs.tests-already-validated) && 'false' || 'true' }}
+      - if: '!inputs.warm-cache-only && inputs.third-party-notices != ''off'''
         id: notices
         uses: $/generate-third-party-notices
         with:
@@ -100,7 +123,8 @@ jobs:
           features: ${{ inputs.features }}
           all-features: ${{ inputs.all-features && 'true' || 'false' }}
           no-default-features: ${{ inputs.no-default-features && 'true' || 'false' }}
-      - uses: $/package-rust-binary
+      - if: '!inputs.warm-cache-only'
+        uses: $/package-rust-binary
         with:
           binary: ${{ inputs.binary }}
           target: ${{ matrix.target }}
@@ -109,7 +133,8 @@ jobs:
           third-party-notices-file: ${{ steps.notices.outputs.file }}
           checksum: ${{ inputs.checksum && 'true' || 'false' }}
           smoke-version: ${{ inputs.smoke-version && 'true' || 'false' }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - if: '!inputs.warm-cache-only'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ inputs.asset-prefix }}-${{ matrix.target }}
           path: dist/*
