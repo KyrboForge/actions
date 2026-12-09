@@ -148,6 +148,22 @@ coverage instrumentation, and tests relying on process-level state need
 consumer-specific parity checks. Keep Cargo where parity is not established.
 No automatic fallback after a test failure: failures remain failures.
 
+## Optional compiler cache
+
+`setup-sccache` installs sccache v0.21.0 via a pinned Mozilla action and
+enables the GitHub Actions backend. Its cache policy is the same as
+`setup-rust`: only trusted main events and isolated same-repository
+PR merge refs may write under the corresponding policy; other contexts
+restore only. No new cache credentials or provider are required.
+The wrapper is optional: installation failures fall back to rustc,
+server communication failures use sccache's documented compiler fallback,
+and pre-existing compiler wrappers are not overwritten. Cargo incremental
+compilation is disabled only when the wrapper is enabled. No build or test
+failure is ignored. Prefer separate namespaces for distinct runner
+providers and build profiles. Do not put secrets in caches.
+The upstream stats post-step is disabled; callers can collect stats with
+`sccache --show-stats` on a best-effort basis.
+
 ## Shared native CI and cache warm-up
 
 `rust-ci.yml` uses the setup/test actions at the same immutable revision
