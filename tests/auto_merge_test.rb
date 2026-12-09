@@ -150,7 +150,7 @@ class TrustedMergeTest < Minitest::Test
     assert_empty @api.merges
   end
 
-  def test_missing_strict_rule_or_untrusted_gate_source
+  def test_missing_required_rule_or_untrusted_gate_source
     @api.rules = []
     label
     assert_empty @api.posts
@@ -255,6 +255,35 @@ class TrustedMergeTest < Minitest::Test
       end
     end
     ci(head: NEXT)
+  end
+
+  def test_loose_gate_merges_approved_behind_head_without_sync
+    prepare_sync
+    @api.rules.first["parameters"]["strict_required_status_checks_policy"] = false
+    label
+    assert_equal [HEAD], @api.merges
+    assert_empty @api.updates
+  end
+
+  def test_loose_gate_waits_for_ci_without_sync_on_base_push
+    @api.rules.first["parameters"]["strict_required_status_checks_policy"] = false
+    @api.checks = []
+    label
+    prepare_sync
+    push
+    assert_empty @api.updates
+    assert_empty @api.merges
+    @api.checks = [{ "name" => "CI Gate", "head_sha" => HEAD, "app" => { "id" => 15368 }, "status" => "completed", "conclusion" => "success" }]
+    ci
+    assert_equal [HEAD], @api.merges
+  end
+
+  def test_loose_gate_rejects_conflict
+    @api.rules.first["parameters"]["strict_required_status_checks_policy"] = false
+    @api.pr["mergeable"] = false
+    label
+    assert_empty @api.merges
+    assert_empty @api.updates
   end
 
   def test_clean_update_carries_exact_approved_delta

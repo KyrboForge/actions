@@ -151,10 +151,16 @@ class HomebrewAutoMergeTest < Minitest::Test
     assert_equal "pr merge 7 --repo KyrboForge/homebrew-tap --auto --squash --match-head-commit #{HEAD}", merge
   end
 
+  def test_loose_required_gate_requests_native_merge
+    rules = [RULE.merge("parameters" => RULE["parameters"].merge("strict_required_status_checks_policy" => false))]
+    ok, merge, log = attempt(rules: rules)
+    assert ok, log
+    assert_equal "pr merge 7 --repo KyrboForge/homebrew-tap --auto --squash --match-head-commit #{HEAD}", merge
+  end
+
   def test_missing_or_untrusted_gate_never_requests_merge
     [
       [],
-      [RULE.merge("parameters" => RULE["parameters"].merge("strict_required_status_checks_policy" => false))],
       [RULE.merge("parameters" => RULE["parameters"].merge("required_status_checks" => [{ "context" => "CI Gate" }]))]
     ].each do |rules|
       ok, merge, log = attempt(rules: rules)
