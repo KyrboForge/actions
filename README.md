@@ -203,6 +203,30 @@ labels as native CI (including provider overrides); do not warm every
 platform on every merge. The Linux integration job refreshes its matching
 scope on main. Cache remains optional, not part of CI correctness.
 
+## Runner routing
+
+Configure organization or repository variables `CI_RUNNERS` (native
+runner label -> actual runner label) and `RELEASE_RUNNERS` (Rust target
+triple -> actual runner label). Repository variables override organization
+variables according to GitHub's normal precedence. Explicit
+`runner-overrides` inputs override the relevant map; release-specific
+routes override the CI-derived native defaults. The default six native
+platforms are unchanged. Cache warmers and builds use the resolved label
+in their cache scope. Maps must be JSON objects of single runner-label
+strings; invalid configuration fails closed, not silently on another
+provider. Do not select paid or third-party runners until they have been
+provisioned and tested for the expected OS and CPU architecture.
+
+Example (only after provisioning):
+
+```json
+{"macos-15-intel":"macos-15-large"}
+```
+
+This changes the Intel runner only; other platforms keep existing routes.
+An explicit legacy Linux integration `runner` input takes precedence.
+With no explicit input, integration follows the shared CI map.
+
 ## Rust platform matrix
 
 The reusable matrix workflow defaults to native Linux, macOS and Windows

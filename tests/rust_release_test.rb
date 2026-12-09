@@ -158,7 +158,7 @@ class RustReleaseTest < Minitest::Test
     assert_includes setup.dig("with", "cache"), "github.ref_type == 'tag'"
     assert_includes setup.dig("with", "cache"), "inputs.manifest-path == 'Cargo.toml'"
     assert_equal "${{ inputs.warm-cache-only && 'trusted' || 'restore-only' }}", setup.dig("with", "cache-policy")
-    %w[matrix.target matrix.runner inputs.binary inputs.package inputs.features inputs.all-features inputs.no-default-features].each do |key|
+    %w[matrix.target matrix.runner needs.routes.outputs.release inputs.binary inputs.package inputs.features inputs.all-features inputs.no-default-features].each do |key|
       assert_includes setup.dig("with", "shared-cache-key"), key
     end
     refute notices["continue-on-error"]

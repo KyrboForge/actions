@@ -1,0 +1,45 @@
+name: Resolve Rust runner routes
+on:
+  workflow_call:
+    inputs:
+      overrides:
+        description: Explicit caller overrides, highest precedence.
+        type: string
+        default: '{}'
+    outputs:
+      ci:
+        description: Validated CI routing map.
+        value: ${{ jobs.resolve.outputs.ci }}
+      release:
+        description: Validated release target routing map.
+        value: ${{ jobs.resolve.outputs.release }}
+permissions: {}
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      ci: ${{ steps.routes.outputs.ci }}
+      release: ${{ steps.routes.outputs.release }}
+    steps:
+      - name: Validate and resolve runner labels
+        id: routes
+        shell: bash
+        env:
+          CI_ROUTES: ${{ vars.CI_RUNNERS || '{}' }}
+          RELEASE_ROUTES: ${{ vars.RELEASE_RUNNERS || '{}' }}
+          OVERRIDES: ${{ inputs.overrides }}
+        run: |
+          set -euo pipefail
+          validate() {
+            jq -ce 'if type == "object" and all(to_entries[]; (.key | test("^[A-Za-z0-9][A-Za-z0-9_.-]*$")) and (.value | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_.-]*$"))) then . else error("Expected a JSON map of runner labels") end' <<< "$1"
+          }
+          ci=$(validate "$CI_ROUTES")
+          release=$(validate "$RELEASE_ROUTES")
+          overrides=$(validate "$OVERRIDES")
+          # Release target defaults follow the configured native CI runner unless
+          # a release-specific override is given. Explicit caller routes win.
+          mapping='{"x86_64-unknown-linux-gnu":"ubuntu-24.04","aarch64-unknown-linux-gnu":"ubuntu-24.04-arm","x86_64-apple-darwin":"macos-15-intel","aarch64-apple-darwin":"macos-15","x86_64-pc-windows-msvc":"windows-2025","aarch64-pc-windows-msvc":"windows-11-arm"}'
+          release=$(jq -cn --argjson m "$mapping" --argjson c "$ci" --argjson r "$release" --argjson o "$overrides" '$m | with_entries(.value = ($c[.value] // .value)) | . + $r + $o')
+          ci=$(jq -cn --argjson c "$ci" --argjson o "$overrides" '$c + $o')
+          printf 'ci=%s\nrelease=%s\n' "$ci" "$release" >> "$GITHUB_OUTPUT"

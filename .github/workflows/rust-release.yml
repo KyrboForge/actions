@@ -66,12 +66,16 @@ on:
 permissions:
   contents: read
 jobs:
+  routes:
+    uses: ./.github/workflows/rust-runner-routing.yml
+    with:
+      overrides: ${{ inputs.runner-overrides }}
   matrix:
     uses: ./.github/workflows/rust-release-matrix.yml
   build:
-    needs: matrix
+    needs: [matrix, routes]
     name: Release / ${{ matrix.target }}
-    runs-on: ${{ fromJSON(inputs.runner-overrides)[matrix.target] || matrix.runner }}
+    runs-on: ${{ fromJSON(needs.routes.outputs.release)[matrix.target] || matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -97,7 +101,7 @@ jobs:
         with:
           cache: ${{ (inputs.warm-cache-only || (inputs.cache-release && github.event_name == 'push' && github.ref_type == 'tag')) && (inputs.manifest-path == '' || inputs.manifest-path == 'Cargo.toml') && 'true' || 'false' }}
           cache-policy: ${{ inputs.warm-cache-only && 'trusted' || 'restore-only' }}
-          shared-cache-key: release-v1-${{ matrix.target }}-${{ fromJSON(inputs.runner-overrides)[matrix.target] || matrix.runner }}-${{ inputs.binary }}-${{ inputs.package }}-${{ inputs.features }}-${{ inputs.all-features }}-${{ inputs.no-default-features }}
+          shared-cache-key: release-v1-${{ matrix.target }}-${{ fromJSON(needs.routes.outputs.release)[matrix.target] || matrix.runner }}-${{ inputs.binary }}-${{ inputs.package }}-${{ inputs.features }}-${{ inputs.all-features }}-${{ inputs.no-default-features }}
       # $/ resolves in this reusable workflow's repository at its own commit.
       - uses: $/build-rust-binary
         with:
