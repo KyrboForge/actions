@@ -1,0 +1,39 @@
+name: Warm native Rust cache
+on:
+  workflow_call:
+    inputs:
+      platforms:
+        type: string
+        required: true
+      runner-overrides:
+        type: string
+        default: '{}'
+      test-runner:
+        type: string
+        default: cargo
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require a trusted default-branch event
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [[ -n "$DEFAULT_BRANCH" && "$REF" == "refs/heads/$DEFAULT_BRANCH" ]] || exit 1
+          case "$EVENT" in push|schedule|workflow_dispatch) ;; *) exit 1 ;; esac
+  warm:
+    needs: guard
+    uses: ./.github/workflows/rust-ci.yml
+    with:
+      platforms: ${{ inputs.platforms }}
+      runner-overrides: ${{ inputs.runner-overrides }}
+      quality: false
+      cache-policy: trusted
+      test-runner: ${{ inputs.test-runner }}
