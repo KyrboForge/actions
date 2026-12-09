@@ -93,9 +93,11 @@ try {
         if ($env:FEATURES) {
             foreach ($feature in ($env:FEATURES -split '[ ,]+')) { $aboutArgs += @('--features', $feature) }
         }
-        $json = & $CargoAboutPath @aboutArgs
+        # cargo-about refuses redirected stdout under PowerShell (encoding issues); write to a file instead.
+        $jsonFile = Join-Path $scratch 'about.json'
+        & $CargoAboutPath @aboutArgs --output-file $jsonFile
         if ($LASTEXITCODE -ne 0) { throw 'cargo-about could not resolve the release licenses' }
-        $report = $json | ConvertFrom-Json -Depth 100
+        $report = [IO.File]::ReadAllText($jsonFile, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json -Depth 100
         if (-not $report.crates -or $null -eq $report.licenses) { throw 'Missing cargo-about graph or license list' }
 
         $blocks = [Collections.Generic.List[string]]::new()
