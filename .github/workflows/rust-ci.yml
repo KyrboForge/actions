@@ -14,6 +14,22 @@ on:
         description: Optional JSON map from native runner label to configured runner.
         type: string
         default: '{}'
+      cache-policy:
+        description: Cache policy passed to setup-rust.
+        type: string
+        default: auto
+      test-runner:
+        description: Cargo or nextest (after consumer parity verification).
+        type: string
+        default: cargo
+      verify-build:
+        description: Verify the normal non-test dependency graph with cargo build.
+        type: boolean
+        default: true
+      doctests:
+        description: Also run library doctests.
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -29,13 +45,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@0f59052b4081bf92d302ba630657258902a98e79 # main
+      - uses: $/setup-rust
         with:
           components: ${{ inputs.quality && matrix.os == 'ubuntu-24.04' && 'clippy,rustfmt' || '' }}
-          cache-key: test-${{ matrix.os }}
+          cache-policy: ${{ inputs.cache-policy }}
+          shared-cache-key: native-debug
+          cache-key: ${{ matrix.os }}-${{ fromJSON(inputs.runner-overrides)[matrix.os] || matrix.os }}
       - if: inputs.quality && matrix.os == 'ubuntu-24.04'
         run: cargo fmt --all -- --check
       - if: inputs.quality && matrix.os == 'ubuntu-24.04'
         run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --all-targets
-      - run: cargo build --locked
+      - uses: $/test-rust
+        with:
+          runner: ${{ inputs.test-runner }}
+          doctests: ${{ inputs.doctests && 'true' || 'false' }}
+      - if: inputs.verify-build
+        run: cargo build --locked

@@ -51,7 +51,7 @@ runs:
       with:
         prefix-key: kyrboforge-rust-v2
         key: ${{ inputs.cache-key }}
-        shared-key: ${{ inputs.shared-cache-key }}
+        shared-key: ${{ inputs.shared-cache-key != '' && format('{0}-{1}', inputs.shared-cache-key, inputs.cache-key) || '' }}
         cache-directories: ${{ inputs.cache-directories }}
         cache-workspace-crates: 'false'
         cache-bin: 'false'

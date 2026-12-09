@@ -40,6 +40,8 @@ jobs:
           abort "Missing token output" unless action.dig("outputs", "token", "value").is_a?(String)
           RUBY
 
+      - name: Test native workflow contracts
+        run: ruby tests/native_workflow_test.rb
       - name: Test Rust cache policy
         run: ruby tests/rust_cache_policy_test.rb
       - name: Test release action contracts
