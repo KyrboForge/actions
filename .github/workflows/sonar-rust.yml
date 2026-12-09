@@ -63,7 +63,7 @@ jobs:
             export AOC_TOOLKIT_LEGACY_RUNNER_PATH="$GITHUB_WORKSPACE/.test-fixtures/runner-v1"
           fi
           mkdir -p coverage
-          cargo llvm-cov nextest --locked --all-targets --no-fail-fast --ignore-default-filter "${args[@]}" --lcov --output-path coverage/lcov.info
+          cargo llvm-cov nextest --locked --all-targets --no-fail-fast "${args[@]}" --lcov --output-path coverage/lcov.info
       - name: Publish analysis
         uses: $/sonar-scan
         env:
