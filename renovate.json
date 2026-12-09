@@ -5,11 +5,15 @@
   ],
   "packageRules": [
     {
-      "description": "Require manual merge until repository CI Gate policy is verified",
-      "matchPackageNames": [
-        "*"
+      "description": "Avoid infinite self-referential digest updates; internal component pins are advanced deliberately",
+      "matchManagers": [
+        "github-actions"
       ],
-      "automerge": false
+      "matchPackageNames": [
+        "KyrboForge/actions",
+        "KyrboForge/actions/**"
+      ],
+      "enabled": false
     }
   ]
 }
