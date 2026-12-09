@@ -69,12 +69,26 @@
       "automerge": true
     },
     {
-      "description": "Review potentially breaking zero-major minor upgrades manually",
+      "description": "Review zero-major minor upgrades outside Cargo manually",
       "matchUpdateTypes": [
         "minor"
       ],
       "matchCurrentVersion": "/^0\\./",
-      "automerge": false
+      "automerge": false,
+      "matchManagers": [
+        "!cargo"
+      ]
+    },
+    {
+      "description": "Allow Cargo pre-1.0 minor updates with required CI",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchCurrentVersion": "/^0\\./",
+      "automerge": true
     },
     {
       "description": "Review major updates manually",

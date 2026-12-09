@@ -267,7 +267,9 @@ After this preset is merged to main, consume it with:
 
 The preset pins GitHub Actions, groups our shared action/workflow pins, and
 allows Renovate-managed PR automerge for ordinary patch/minor/pin/digest
-updates only after tests pass. Major and pre-1.0 minor updates stay manual.
+updates only after tests pass. Major and non-Cargo pre-1.0 minor updates stay manual; Cargo pre-1.0
+minor updates are eligible only with the same required checks. These can
+contain breaking API changes.
 Repository-specific configuration remains possible. Do not enable this
 preset before confirming that the repository's CI runs on dependency PRs,
 the required CI Gate is enforced, and the Renovate
