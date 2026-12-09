@@ -22,6 +22,10 @@ on:
         description: Cargo or nextest (after consumer parity verification).
         type: string
         default: cargo
+      compiler-cache:
+        description: Enable optional sccache on this native debug workflow.
+        type: boolean
+        default: false
       verify-build:
         description: Verify the normal non-test dependency graph with cargo build.
         type: boolean
@@ -50,7 +54,13 @@ jobs:
           components: ${{ inputs.quality && matrix.os == 'ubuntu-24.04' && 'clippy,rustfmt' || '' }}
           cache-policy: ${{ inputs.cache-policy }}
           shared-cache-key: native-debug
-          cache-key: ${{ matrix.os }}-${{ fromJSON(inputs.runner-overrides)[matrix.os] || matrix.os }}
+          cache-key: ${{ matrix.os }}-${{ fromJSON(inputs.runner-overrides)[matrix.os] || matrix.os }}-${{ inputs.compiler-cache && 'sccache' || 'rustc' }}
+      - if: inputs.compiler-cache
+        id: compiler-cache
+        uses: $/setup-sccache
+        with:
+          cache-policy: ${{ inputs.cache-policy }}
+          scope: native-debug-${{ matrix.os }}-${{ fromJSON(inputs.runner-overrides)[matrix.os] || matrix.os }}
       - if: inputs.quality && matrix.os == 'ubuntu-24.04'
         run: cargo fmt --all -- --check
       - if: inputs.quality && matrix.os == 'ubuntu-24.04'
@@ -61,3 +71,7 @@ jobs:
           doctests: ${{ inputs.doctests && 'true' || 'false' }}
       - if: inputs.verify-build
         run: cargo build --locked
+      - if: ${{ always() && steps.compiler-cache.outputs.enabled == 'true' }}
+        name: Compiler cache statistics
+        shell: bash
+        run: sccache --show-stats || echo "::warning::Compiler cache statistics unavailable"

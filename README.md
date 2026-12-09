@@ -170,7 +170,10 @@ The upstream stats post-step is disabled; callers can collect stats with
 as the reusable workflow. It accepts `test-runner: nextest`,
 `doctests: true`, and `verify-build: false` (only after validating that
 the normal non-test dependency graph is covered). Existing defaults
-remain Cargo, no doctests, and normal build verification.
+remain Cargo, no doctests, and normal build verification. Set
+`compiler-cache: true` to opt in to sccache for native CI, integration,
+and trusted warm-up; compare end-to-end timing and cache statistics before
+adopting it. Release builds remain unchanged.
 
 Native debug cache keys include both platform and configured runner
 label, and are shared with `rust-integration.yml` and
