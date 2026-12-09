@@ -217,6 +217,42 @@ class TrustedMergeTest < Minitest::Test
     assert_empty @api.attempts
   end
 
+  def test_stacked_pr_never_merges_into_parent_branch
+    @api.pr["base"]["ref"] = "feature/parent"
+    label
+    ci
+    retry_event
+    assert_empty @api.posts
+    assert_empty @api.attempts
+  end
+
+  def test_retargeted_stack_requires_fresh_approval
+    @api.pr["base"]["ref"] = "feature/parent"
+    label
+    @api.pr["base"]["ref"] = "main"
+    @api.events << { "id" => 2, "event" => "base_ref_changed", "actor" => { "login" => ACTOR } }
+    ci
+    retry_event
+    assert_empty @api.posts
+    assert_empty @api.attempts
+    @api.events << { "id" => 3, "event" => "unlabeled", "label" => { "name" => "auto-merge" } }
+    @api.events << { "id" => 4, "event" => "labeled", "label" => { "name" => "auto-merge" }, "actor" => { "login" => ACTOR } }
+    label
+    assert_equal [HEAD], @api.merges
+  end
+
+  def test_approved_pr_retargeted_to_parent_is_not_merged
+    defer
+    label
+    @api.pr["base"]["ref"] = "feature/parent"
+    @api.events << { "id" => 2, "event" => "base_ref_changed", "actor" => { "login" => ACTOR } }
+    allow
+    ci
+    retry_event
+    assert_equal [HEAD], @api.attempts
+    assert_empty @api.merges
+  end
+
   def test_human_comment_cannot_approve_merge
     defer
     label
