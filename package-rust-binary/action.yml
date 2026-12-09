@@ -13,6 +13,9 @@ inputs:
   extra-files:
     description: Optional newline-separated files to include.
     default: ''
+  third-party-notices-file:
+    description: Optional validated notice file to archive as THIRD_PARTY_NOTICES.md.
+    default: ''
   smoke-version:
     description: Run the executable with --version.
     default: 'true'
@@ -28,6 +31,7 @@ runs:
         TARGET: ${{ inputs.target }}
         ASSET: ${{ inputs.asset }}
         EXTRA_FILES: ${{ inputs.extra-files }}
+        NOTICE_FILE: ${{ inputs.third-party-notices-file }}
         SMOKE_VERSION: ${{ inputs.smoke-version }}
         CHECKSUM: ${{ inputs.checksum }}
       run: |
@@ -54,6 +58,15 @@ runs:
           foreach ($file in ($env:EXTRA_FILES -split '\r?\n')) {
             if ($file.Trim()) { Copy-Item -LiteralPath $file.Trim() -Destination $stage }
           }
+          if ($env:NOTICE_FILE) {
+            if ($env:NOTICE_FILE -notmatch '^[A-Za-z0-9._/\\: -]+\z') { throw 'Invalid third-party notice path' }
+            $notice = Get-Item -LiteralPath $env:NOTICE_FILE
+            if ($notice.PSIsContainer -or $notice.LinkType -or $notice.Length -eq 0) { throw 'Expected a non-empty notice file' }
+            if (Get-ChildItem -LiteralPath $stage -Force | Where-Object Name -EQ 'THIRD_PARTY_NOTICES.md') {
+              throw 'THIRD_PARTY_NOTICES.md collides with an existing archive entry'
+            }
+            Copy-Item -LiteralPath $notice.FullName -Destination (Join-Path $stage 'THIRD_PARTY_NOTICES.md')
+          }
           if ($IsWindows) {
             $archive = "dist/$env:ASSET.zip"
             if (Test-Path -LiteralPath $archive) { throw 'Archive already exists' }
@@ -66,7 +79,8 @@ runs:
           }
           if ($env:CHECKSUM -eq 'true') {
             $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
-            "$hash  $(Split-Path -Leaf $archive)" | Set-Content -Encoding ascii "$archive.sha256"
+            $manifest = Join-Path (Get-Location).Path "$archive.sha256"
+            [IO.File]::WriteAllText($manifest, "$hash  $(Split-Path -Leaf $archive)`n", [Text.Encoding]::ASCII)
           }
         } finally {
           Remove-Item -LiteralPath $stage -Recurse -Force

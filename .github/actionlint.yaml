@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/rust-release.yml:
+    # actionlint v1.7.12 predates GitHub's immutable $/ action syntax (rhysd/actionlint#760).
+    ignore:
+      - '^specifying action "\$/(build-rust-binary|generate-third-party-notices|package-rust-binary)" in invalid format because ref is missing\.'

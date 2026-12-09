@@ -26,7 +26,7 @@ class RustReleaseTest < Minitest::Test
     Open3.capture3({"DIRECTORY" => dir, "COUNT" => count}, "bash", "-c", script("verify-release-assets"))
   end
 
-  def run_build(package: "", test: "false")
+  def run_build(package: "", test: "false", manifest: "", features: "", all: "false", no_default: "false")
     Dir.mktmpdir do |dir|
       calls = File.join(dir, "calls")
       %w[rustup cargo].each do |command|
@@ -39,6 +39,10 @@ class RustReleaseTest < Minitest::Test
         "BINARY" => "rust-ci-smoke",
         "TARGET" => "aarch64-apple-darwin",
         "PACKAGE" => package,
+        "MANIFEST" => manifest,
+        "FEATURES" => features,
+        "ALL_FEATURES" => all,
+        "NO_DEFAULT_FEATURES" => no_default,
         "RUN_TESTS" => test,
         "CALLS" => calls,
         "PATH" => "#{dir}:#{ENV.fetch("PATH")}"
@@ -104,8 +108,27 @@ class RustReleaseTest < Minitest::Test
     ], calls
   end
 
+  def test_build_uses_the_same_graph_flags_for_tests_and_binary
+    status, stderr, calls = run_build(package: "fixture-package", test: "true", manifest: "app/Cargo.toml",
+                                     features: "foo,bar dep?/feature", all: "true", no_default: "true")
+    assert status.success?, stderr
+    flags = "--package fixture-package --manifest-path app/Cargo.toml --features foo,bar dep?/feature --all-features --no-default-features"
+    assert_equal [
+      "rustup:target add aarch64-apple-darwin",
+      "cargo:test --locked --all-targets #{flags}",
+      "cargo:build --locked --release --target aarch64-apple-darwin --bin rust-ci-smoke #{flags}"
+    ], calls
+  end
+
+  def test_build_rejects_bad_graph_inputs_before_running_tools
+    [run_build(features: "foo --no-default-features"), run_build(manifest: "../Cargo.toml"), run_build(package: "--workspace")].each do |status, _, calls|
+      refute status.success?
+      assert_empty calls
+    end
+  end
+
   def test_release_actions_have_valid_metadata_and_bash_syntax
-    %w[validate-rust-release build-rust-binary package-rust-binary publish-rust-crate verify-release-assets github-release].each do |action|
+    %w[validate-rust-release build-rust-binary package-rust-binary generate-third-party-notices publish-rust-crate verify-release-assets github-release].each do |action|
       data = YAML.load_file(File.join(ROOT, action, "action.yml"))
       assert_equal "composite", data.dig("runs", "using")
       data.dig("runs", "steps").select { |step| step["shell"] == "bash" }.each do |step|
@@ -113,5 +136,23 @@ class RustReleaseTest < Minitest::Test
         assert status.success?, error
       end
     end
+  end
+
+  def test_workflow_uses_matching_graph_and_propagates_validated_notice_file
+    workflow = YAML.load_file(File.join(ROOT, ".github/workflows/rust-release.yml"))
+    assert_equal({"contents" => "read"}, workflow.fetch("permissions"))
+    steps = workflow.dig("jobs", "build", "steps")
+    names = %w[build-rust-binary generate-third-party-notices package-rust-binary]
+    siblings = steps.select { |step| step.fetch("uses", "").start_with?("$/") }
+    assert_equal names.map { |name| "$/#{name}" }, siblings.map { |step| step.fetch("uses") }
+    build, notices, package = siblings
+    %w[binary target package features all-features no-default-features].each do |input|
+      assert_equal build.dig("with", input), notices.dig("with", input)
+    end
+    assert_equal "${{ inputs.manifest-path }}", build.dig("with", "manifest-path")
+    assert_equal "${{ inputs.manifest-path || 'Cargo.toml' }}", notices.dig("with", "manifest-path")
+    assert_equal "inputs.third-party-notices != 'off'", notices.fetch("if")
+    refute notices["continue-on-error"]
+    assert_equal "${{ steps.notices.outputs.file }}", package.dig("with", "third-party-notices-file")
   end
 end
