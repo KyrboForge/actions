@@ -1,4 +1,19 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>KyrboForge/actions:renovate-preset"]
+  "extends": [
+    "github>KyrboForge/actions:renovate-preset"
+  ],
+  "packageRules": [
+    {
+      "description": "Avoid infinite self-referential digest updates; internal component pins are advanced deliberately",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "KyrboForge/actions",
+        "KyrboForge/actions/**"
+      ],
+      "enabled": false
+    }
+  ]
 }
