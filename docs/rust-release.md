@@ -81,6 +81,44 @@ The reusable `rust-release.yml` workflow accepts the same additive inputs (`thir
 `all-features`, `no-default-features`); defaults keep existing archives unchanged. `third-party-notices-file`
 is only accepted with `optional` (best-effort, completeness not verified); `required` always generates.
 
+## Optional trusted release dependency cache
+
+For a root Cargo workspace, set `cache-release: true` on the reusable
+release job. Only tag push runs restore the dedicated release cache; they
+never save it. A cache miss or eviction must not affect release correctness.
+The scope includes target, actual runner, binary, package and feature flags;
+rust-cache additionally hashes Rust/Cargo configuration and dependency inputs.
+Workspace crates and Cargo-installed tools are not intentionally cached.
+The release still builds, packages, computes checksums and generates notices
+according to the consumer's existing contract.
+
+Populate the matching scope with a separate non-publishing workflow on the
+default branch, using the same pinned revision, runner overrides and graph
+inputs as the release caller:
+
+```yaml
+name: Warm release dependencies
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  warm:
+    uses: KyrboForge/actions/.github/workflows/rust-release.yml@<merged-sha>
+    with:
+      binary: aoc
+      asset-prefix: cache-warm-unused
+      runner-overrides: ${{ vars.RELEASE_RUNNERS || '{}' }}
+      warm-cache-only: true
+```
+
+Warm-up rejects PRs, tags, non-default branches and nested manifests. It
+runs a locked release build only; no tests, license notices, packaging,
+uploading or publishing. Do not use the warm-up job as release validation
+or pass its outputs to a publish job. Enable the cache on consumers only
+after measuring restore cost versus cold compilation. Non-root workspaces
+keep caching disabled until explicit workspace/target mapping is supported.
+
 ## Migration boundaries
 
 - AoC Toolkit: use native matrix, tag validation, build/package, verification
