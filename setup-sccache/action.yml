@@ -1,0 +1,71 @@
+name: Setup optional Rust compiler cache
+description: Install pinned sccache and enable optional GitHub Actions compiler caching according to the trusted cache policy.
+inputs:
+  cache-policy:
+    description: Same event/ref policy as setup-rust (auto, trusted, restore-only, pull-request, disabled).
+    default: auto
+  scope:
+    description: Separate cache namespace for incompatible build or provider configurations.
+    default: native-debug
+outputs:
+  enabled:
+    description: Whether the compiler wrapper was configured successfully.
+    value: ${{ steps.configure.outputs.enabled }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve compiler cache policy
+      id: policy
+      shell: bash
+      env:
+        POLICY: ${{ inputs.cache-policy }}
+        ENABLED: 'true'
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        REPOSITORY: ${{ github.repository }}
+        HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        CACHE_SCOPE: ${{ inputs.scope }}
+      run: |
+        set -euo pipefail
+        [[ "$CACHE_SCOPE" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || exit 1
+        if [[ -n "${RUSTC_WRAPPER:-}" || -n "${RUSTC_WORKSPACE_WRAPPER:-}" ]]; then
+          echo "::warning::Existing Rust compiler wrapper; sccache not enabled"
+          printf 'restore=false\nsave=false\n' >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        bash "$GITHUB_ACTION_PATH/../setup-rust/cache-policy.sh"
+    - name: Install pinned sccache
+      if: steps.policy.outputs.restore == 'true'
+      id: install
+      continue-on-error: true
+      uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: v0.21.0
+        disable_annotations: 'true'
+    - name: Configure optional compiler wrapper
+      id: configure
+      if: steps.policy.outputs.restore == 'true'
+      shell: bash
+      env:
+        INSTALLED: ${{ steps.install.outcome }}
+        SAVE: ${{ steps.policy.outputs.save }}
+        CACHE_SCOPE: ${{ inputs.scope }}
+      run: |
+        set -euo pipefail
+        if [[ "$INSTALLED" != success ]] || ! sccache --version; then
+          echo "::warning::sccache unavailable; continuing with rustc"
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        mode=READ_ONLY
+        [[ "$SAVE" != true ]] || mode=READ_WRITE
+        {
+          echo "RUSTC_WRAPPER=sccache"
+          echo "CARGO_INCREMENTAL=0"
+          echo "SCCACHE_GHA_ENABLED=on"
+          echo "SCCACHE_GHA_RW_MODE=$mode"
+          echo "SCCACHE_GHA_VERSION=kyrboforge-v1-$CACHE_SCOPE"
+          echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
+        } >> "$GITHUB_ENV"
+        echo "enabled=true" >> "$GITHUB_OUTPUT"
