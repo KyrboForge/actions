@@ -40,6 +40,8 @@ jobs:
           abort "Missing token output" unless action.dig("outputs", "token", "value").is_a?(String)
           RUBY
 
+      - name: Test Rust cache policy
+        run: ruby tests/rust_cache_policy_test.rb
       - name: Test release action contracts
         run: ruby tests/rust_release_test.rb
       - name: Test conservative Rust matrix policy
@@ -91,7 +93,28 @@ jobs:
         with:
           components: clippy,rustfmt
           cache-key: ${{ matrix.os }}-smoke
-      - run: cargo test --locked
+      - name: Create integration test exercising the real executable
+        shell: bash
+        run: |
+          mkdir -p tests
+          printf 'fn main() { println!("rust-ci-smoke"); }\n' > src/main.rs
+          cat > tests/cli.rs <<'RUST'
+          #[test]
+          fn runs_binary() {
+              let output = std::process::Command::new(env!("CARGO_BIN_EXE_rust-ci-smoke"))
+                  .output().unwrap();
+              assert!(output.status.success());
+              assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "rust-ci-smoke");
+          }
+          RUST
+      - uses: ./test-rust
+        with:
+          runner: cargo
+          doctests: 'true'
+      - uses: ./test-rust
+        with:
+          runner: nextest
+          doctests: 'true'
       - run: cargo clippy --locked -- -D warnings
       - run: rustfmt --version
       - name: Prepare release binary fixture
