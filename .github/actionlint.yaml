@@ -5,4 +5,4 @@ paths:
       - '^specifying action "\$/(setup-rust|build-rust-binary|generate-third-party-notices|package-rust-binary)" in invalid format because ref is missing\.'
   .github/workflows/rust-ci.yml:
     ignore:
-      - '^specifying action "\$/(setup-rust|test-rust)" in invalid format because ref is missing\.'
+      - '^specifying action "\$/(setup-rust|test-rust|setup-sccache)" in invalid format because ref is missing\.'

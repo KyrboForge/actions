@@ -5,6 +5,9 @@ on:
       runner:
         type: string
         default: ubuntu-24.04
+      compiler-cache:
+        type: boolean
+        default: false
       test-runner:
         type: string
         default: cargo
@@ -23,6 +26,7 @@ jobs:
       platforms: '["ubuntu-24.04"]'
       quality: false
       test-runner: ${{ inputs.test-runner }}
+      compiler-cache: ${{ inputs.compiler-cache }}
       verify-build: ${{ inputs.verify-build }}
       doctests: ${{ inputs.doctests }}
       cache-policy: trusted

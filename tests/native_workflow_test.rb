@@ -12,6 +12,10 @@ class NativeWorkflowTest < Minitest::Test
     steps = workflow.dig("jobs", "test", "steps")
     setup = steps.find { |step| step["uses"] == "$/setup-rust" }
     runner = steps.find { |step| step["uses"] == "$/test-rust" }
+    compiler = steps.find { |step| step["uses"] == "$/setup-sccache" }
+    assert_equal "inputs.compiler-cache", compiler.fetch("if")
+    assert_equal "${{ inputs.cache-policy }}", compiler.dig("with", "cache-policy")
+    assert_includes compiler.dig("with", "scope"), "inputs.runner-overrides"
     assert_equal "native-debug", setup.dig("with", "shared-cache-key")
     assert_includes setup.dig("with", "cache-key"), "inputs.runner-overrides"
     assert_equal "${{ inputs.cache-policy }}", setup.dig("with", "cache-policy")
@@ -25,6 +29,7 @@ class NativeWorkflowTest < Minitest::Test
     [integration, warmer].each do |job|
       assert_equal "./.github/workflows/rust-ci.yml", job.fetch("uses")
       assert_equal "trusted", job.dig("with", "cache-policy")
+      assert_equal "${{ inputs.compiler-cache }}", job.dig("with", "compiler-cache")
       assert_equal false, job.dig("with", "quality")
     end
     assert_equal "guard", warmer.fetch("needs")

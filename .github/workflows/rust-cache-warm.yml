@@ -8,6 +8,9 @@ on:
       runner-overrides:
         type: string
         default: '{}'
+      compiler-cache:
+        type: boolean
+        default: false
       test-runner:
         type: string
         default: cargo
@@ -37,3 +40,4 @@ jobs:
       quality: false
       cache-policy: trusted
       test-runner: ${{ inputs.test-runner }}
+      compiler-cache: ${{ inputs.compiler-cache }}
