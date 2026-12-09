@@ -274,11 +274,14 @@ the required CI Gate is enforced, and the Renovate
 App has no bypass. Repositories without adequate CI should use
 `config:recommended` with automerge disabled until qualified.
 
-We deliberately retain `platformAutomerge: false` for the shared policy:
-Renovate checks test status before requesting a normal merge, rather than
-blindly enqueuing every dependency PR on repositories with inconsistent
-branch protection. Do not merge every PR merely because its author is
-Renovate. Major updates and exceptions need an intentional review.
+The shared policy uses `platformAutomerge: true`: GitHub enforces required
+checks and reviews before merging eligible updates. Enable repository
+**Allow auto-merge** and enforce CI Gate before adopting this preset.
+Repositories not yet qualified must explicitly disable automerge in their
+local configuration (including inherited package-rule eligibility).
+The default `automerge: false` is intentional: only the explicit update-type
+allowlist enables automerge. Major and pre-1.0 minor updates stay manual.
+Never give the Renovate App a bypass for required checks.
 The hosted app is configured separately from our GitHub Actions; no hosted
 service credentials or privileged workflow are required for its discovery.
 
