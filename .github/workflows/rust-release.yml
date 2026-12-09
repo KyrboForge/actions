@@ -42,15 +42,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@cf42f775a1859563eec9fcc8cca8a05c11113d54 # main
+      - uses: KyrboForge/actions/setup-rust@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           cache: 'false'
-      - uses: KyrboForge/actions/build-rust-binary@cf42f775a1859563eec9fcc8cca8a05c11113d54 # main
+      - uses: KyrboForge/actions/build-rust-binary@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           binary: ${{ inputs.binary }}
           target: ${{ matrix.target }}
           test: ${{ inputs.tests-already-validated && 'false' || 'true' }}
-      - uses: KyrboForge/actions/package-rust-binary@cf42f775a1859563eec9fcc8cca8a05c11113d54 # main
+      - uses: KyrboForge/actions/package-rust-binary@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           binary: ${{ inputs.binary }}
           target: ${{ matrix.target }}
