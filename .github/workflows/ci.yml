@@ -177,7 +177,22 @@ jobs:
           directory: dist
           count: '1'
 
-  # Non-publishing end-to-end calls of the reusable release workflow at this revision. The synthetic
+      - uses: ./setup-sccache
+        id: compiler-cache
+        with:
+          cache-policy: restore-only
+          scope: smoke
+      - name: Exercise sccache with a fresh target directory
+        shell: bash
+        env:
+          ENABLED: ${{ steps.compiler-cache.outputs.enabled }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true && "$RUSTC_WRAPPER" == sccache && "$SCCACHE_GHA_RW_MODE" == READ_ONLY ]] || exit 1
+          cargo build --locked --target-dir target-sccache-smoke
+          sccache --show-stats
+
+# Non-publishing end-to-end calls of the reusable release workflow at this revision. The synthetic
   # fixture's target dir is pinned to ./target by the root .cargo/config.toml. Distinct prefixes keep artifacts apart.
   release-smoke-off:
     uses: ./.github/workflows/rust-release.yml
