@@ -142,18 +142,46 @@ class RustReleaseTest < Minitest::Test
     workflow = YAML.load_file(File.join(ROOT, ".github/workflows/rust-release.yml"))
     assert_equal({"contents" => "read"}, workflow.fetch("permissions"))
     steps = workflow.dig("jobs", "build", "steps")
-    names = %w[build-rust-binary generate-third-party-notices package-rust-binary]
+    names = %w[setup-rust build-rust-binary generate-third-party-notices package-rust-binary]
     siblings = steps.select { |step| step.fetch("uses", "").start_with?("$/") }
     assert_equal names.map { |name| "$/#{name}" }, siblings.map { |step| step.fetch("uses") }
-    build, notices, package = siblings
+    setup, build, notices, package = siblings
     %w[binary target package features all-features no-default-features].each do |input|
       assert_equal build.dig("with", input), notices.dig("with", input)
     end
     assert_equal "${{ inputs.manifest-path }}", build.dig("with", "manifest-path")
     assert_equal "${{ inputs.manifest-path || 'Cargo.toml' }}", notices.dig("with", "manifest-path")
-    assert_equal "inputs.third-party-notices != 'off'", notices.fetch("if")
+    assert_equal "!inputs.warm-cache-only && inputs.third-party-notices != 'off'", notices.fetch("if")
+    assert_equal "!inputs.warm-cache-only", package.fetch("if")
+    upload = steps.find { |step| step.fetch("uses", "").start_with?("actions/upload-artifact@") }
+    assert_equal "!inputs.warm-cache-only", upload.fetch("if")
+    assert_includes setup.dig("with", "cache"), "github.ref_type == 'tag'"
+    assert_includes setup.dig("with", "cache"), "inputs.manifest-path == 'Cargo.toml'"
+    assert_equal "${{ inputs.warm-cache-only && 'trusted' || 'restore-only' }}", setup.dig("with", "cache-policy")
+    %w[matrix.target matrix.runner inputs.binary inputs.package inputs.features inputs.all-features inputs.no-default-features].each do |key|
+      assert_includes setup.dig("with", "shared-cache-key"), key
+    end
     refute notices["continue-on-error"]
     assert_equal "${{ steps.notices.outputs.file }}", package.dig("with", "third-party-notices-file")
+  end
+
+  def test_release_warmup_guard_rejects_untrusted_events_and_nested_manifests
+    workflow = YAML.load_file(File.join(ROOT, ".github/workflows/rust-release.yml"))
+    guard = workflow.dig("jobs", "build", "steps").first
+    assert_equal "inputs.warm-cache-only", guard.fetch("if")
+    env = {"DEFAULT_BRANCH" => "main", "EVENT" => "workflow_dispatch", "REF" => "refs/heads/main", "MANIFEST" => ""}
+    [["push", "refs/heads/main", "Cargo.toml", true],
+     ["schedule", "refs/heads/main", "", true],
+     ["workflow_dispatch", "refs/heads/main", "", true],
+     ["pull_request", "refs/pull/42/merge", "", false],
+     ["pull_request_target", "refs/heads/main", "", false],
+     ["workflow_run", "refs/heads/main", "", false],
+     ["push", "refs/tags/v1.0.0", "", false],
+     ["workflow_dispatch", "refs/heads/feature", "", false],
+     ["workflow_dispatch", "refs/heads/main", "app/Cargo.toml", false]].each do |event, ref, manifest, expected|
+      _, _, status = Open3.capture3(env.merge("EVENT" => event, "REF" => ref, "MANIFEST" => manifest), "bash", "-c", guard.fetch("run"))
+      assert_equal expected, status.success?, [event, ref, manifest].inspect
+    end
   end
 
   def test_ci_smokes_the_reusable_workflow_with_distinct_artifacts_and_read_only_permissions
