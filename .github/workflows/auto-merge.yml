@@ -71,22 +71,49 @@ jobs:
             # GitHub alone evaluates required checks, their source and conclusion,
             # reviews, mergeability and branch protections at merge time.
             def merge(path, head)
-              out, err, status = Open3.capture3("gh", "api", "-H", "Accept: application/vnd.github+json",
+              out, err, status = Open3.capture3("gh", "api", "--include", "-H", "Accept: application/vnd.github+json",
                 path, "--method", "PUT", "-f", "sha=#{head}", "-f", "merge_method=squash")
-              return JSON.parse(out) if status.success?
-              # Normal refusal (pending required checks/reviews, conflict, or changed
-              # head). Never bypass it; retry only on a later trusted wake-up.
-              if err.match?(/\(HTTP (405|409)\)/)
+              # Parse the HTTP status line, not arbitrary text in stderr. Never
+              # print response headers (which may contain sensitive metadata).
+              headers, body = out.split(/\r?\n\r?\n/, 2)
+              code = headers.to_s.lines.first.to_s[/\AHTTP\/\d+(?:\.\d+)?\s+(\d{3})\b/, 1]&.to_i
+              if status.success? && code == 200
+                return JSON.parse(body)
+              end
+
+              # Do not retry within this invocation. All later attempts must
+              # re-evaluate the exact approved head and active branch rules.
+              detail = failure_detail(body, err)
+              diagnostic = "GitHub merge API HTTP #{code || 'unknown'} (exit #{status.exitstatus || 'unknown'}): #{detail}"
+              if !status.success? && [405, 409, 429, 502, 503, 504].include?(code)
+                puts "#{diagnostic}; deferred until a later trusted event"
                 return { "merged" => false, "deferred" => true }
               end
-              raise "GitHub merge API request failed; no further merge attempt"
+              raise "#{diagnostic}; no further merge attempt"
             end
 
             private
 
+            # Log only a bounded, single-line error message, not raw response
+            # bodies/headers or arbitrary multiline CLI output. Redact the
+            # active credential even if an upstream error happens to echo it.
+            def failure_detail(body, err)
+              response = JSON.parse(body.to_s) rescue nil
+              message = response.is_a?(Hash) ? response["message"] : nil
+              message = err.to_s.lines.first unless message.is_a?(String) && !message.empty?
+              message = message.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
+              token = ENV["GH_TOKEN"].to_s
+              message = message.gsub(token, "[REDACTED]") unless token.empty?
+              message = message.gsub(/(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)/, "[REDACTED]")
+              message = message.gsub(/[\p{Cc}\p{Cf}]/, " ").strip
+              message.empty? ? "No error message returned" : message[0, 500]
+            end
+
             def request(path, *args)
-              out, _, status = Open3.capture3("gh", "api", "-H", "Accept: application/vnd.github+json", path, *args)
-              raise "GitHub API request failed; no further merge attempt" unless status.success?
+              out, err, status = Open3.capture3("gh", "api", "-H", "Accept: application/vnd.github+json", path, *args)
+              unless status.success?
+                raise "GitHub API request failed: #{failure_detail(nil, err)}; no further merge attempt"
+              end
               JSON.parse(out)
             end
           end

@@ -313,11 +313,17 @@ class TrustedMergeTest < Minitest::Test
       File.write(gh, <<~'SH')
         #!/usr/bin/env bash
         set -eu
-        [[ "$*" == *"sha=$EXPECTED_HEAD"* && "$*" == *"merge_method=squash"* ]] || exit 99
+        [[ "$*" == *"--include"* && "$*" == *"sha=$EXPECTED_HEAD"* && "$*" == *"merge_method=squash"* ]] || exit 99
         if [[ "$MODE" == success ]]; then
-          printf '{"merged":true}\n'
+          printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"merged":true}\n'
+        elif [[ "$MODE" == transport ]]; then
+          printf 'gh: connection reset\n' >&2
+          exit 1
         else
-          printf 'gh: GitHub rejected merge (HTTP %s)\n' "$MODE" >&2
+          printf 'HTTP/2.0 %s Error\r\nContent-Type: application/json\r\nX-Secret: never-log-header\r\n\r\n' "$MODE"
+          printf '{"message":"GitHub rejected merge\\n::error:: %s"}\n' "$GH_TOKEN"
+          # The transport status must come from the HTTP status line, not stderr.
+          printf 'gh: misleading error (HTTP 405)\n' >&2
           exit 1
         fi
       SH
@@ -326,15 +332,34 @@ class TrustedMergeTest < Minitest::Test
       begin
         ENV["PATH"] = "#{dir}:#{ENV.fetch("PATH")}"
         ENV["EXPECTED_HEAD"] = HEAD
+        ENV["GH_TOKEN"] = "test-sensitive-token"
         client = GitHub.new
         ENV["MODE"] = "success"
         assert_equal({ "merged" => true }, client.merge("#{ROOT}/pulls/1/merge", HEAD))
-        %w[405 409].each do |code|
+        %w[405 409 429 502 503 504].each do |code|
           ENV["MODE"] = code
-          assert_equal({ "merged" => false, "deferred" => true }, client.merge("#{ROOT}/pulls/1/merge", HEAD))
+          out, = capture_io do
+            assert_equal({ "merged" => false, "deferred" => true }, client.merge("#{ROOT}/pulls/1/merge", HEAD))
+          end
+          assert_includes out, "HTTP #{code}"
+          assert_includes out, "GitHub rejected merge"
+          assert_includes out, "[REDACTED]"
+          refute_includes out, ENV["GH_TOKEN"]
+          refute_includes out, "never-log-header"
+          assert_equal 1, out.lines.length
         end
-        ENV["MODE"] = "403"
-        assert_raises(RuntimeError) { client.merge("#{ROOT}/pulls/1/merge", HEAD) }
+        %w[401 403 404 422 500].each do |code|
+          ENV["MODE"] = code
+          error = assert_raises(RuntimeError) { client.merge("#{ROOT}/pulls/1/merge", HEAD) }
+          assert_includes error.message, "HTTP #{code}"
+          assert_includes error.message, "GitHub rejected merge"
+          refute_includes error.message, ENV["GH_TOKEN"]
+          refute_includes error.message, "never-log-header"
+        end
+        ENV["MODE"] = "transport"
+        error = assert_raises(RuntimeError) { client.merge("#{ROOT}/pulls/1/merge", HEAD) }
+        assert_includes error.message, "HTTP unknown"
+        assert_includes error.message, "connection reset"
       ensure
         ENV.replace(old)
       end
