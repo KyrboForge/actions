@@ -79,13 +79,6 @@ jobs:
               request(path, "--method", "PUT", "-f", "sha=#{head}", "-f", "merge_method=squash")
             end
 
-            def enqueue(pr_id, head)
-              query = 'mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, jump: false}) { mergeQueueEntry { id } } }'
-              result = request("graphql", "-f", "query=#{query}", "-f", "id=#{pr_id}", "-f", "head=#{head}")
-              raise "GitHub did not enqueue the approved PR" unless result.dig("data", "enqueuePullRequest", "mergeQueueEntry", "id").is_a?(String)
-              result
-            end
-
             private
 
             def request(path, *args)
@@ -165,7 +158,6 @@ jobs:
                   Array(p["required_status_checks"]).any? { |c| c["context"] == "CI Gate" && c["integration_id"] == ACTIONS_APP }
               end
               return nil if matching.empty?
-              return :queue if rules.any? { |r| r["type"] == "merge_queue" }
               # Strict mode remains supported during rollout; loose mode never updates a PR.
               rules.any? { |r| r["type"] == "required_status_checks" && r.dig("parameters", "strict_required_status_checks_policy") == true } ? :strict : :loose
             end
@@ -298,24 +290,6 @@ jobs:
               !checks.empty? && checks.all? { |check| check["status"] == "completed" && check["conclusion"] == "success" }
             end
 
-            def enqueue_once(number, head, base, event, path)
-              intent = "KyrboForge auto-merge queue v1\npr=#{number}\nhead=#{head}\nbase=#{base}\nlabel_event=#{event.fetch('id')}"
-              return if approved?(number, intent)
-              pr = @api.get(path)
-              return unless eligible?(pr, head, base)
-              id = pr["node_id"]
-              raise "Missing pull request node ID" unless id.is_a?(String) && !id.empty?
-              # Record before the mutation: a rejected/removed queue entry is never
-              # automatically retried for this approval. Re-label to request again.
-              record(number, intent)
-              latest = approval_event(number)
-              return unless latest && latest["id"] == event["id"] &&
-                eligible?(@api.get(path), head, base) && gate_policy(base) == :queue &&
-                approved?(number, marker(number, head, base, event)) && gate_passed?(head)
-              @api.enqueue(id, head)
-              puts "Enqueued PR ##{number} at approved head #{head}"
-            end
-
             def process(number, head, sender = nil)
               return unless number.is_a?(Integer) && number.positive? && valid_head?(head)
               base = @api.get(@root).fetch("default_branch")
@@ -357,10 +331,6 @@ jobs:
               return unless approved?(number, body)
               return unless gate_policy(base) == policy && gate_passed?(head)
               return if policy == :strict && current_base(base) != target
-              if policy == :queue
-                enqueue_once(number, head, base, event, path)
-                return
-              end
               result = @api.merge("#{path}/merge", head)
               raise "GitHub did not merge PR; review branch protections and retry by relabeling" unless result["merged"] == true
               puts "Merged PR ##{number} at approved head #{head}"

@@ -1,0 +1,26 @@
+name: Integration CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Linux integration contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: ruby tests/rust_release_test.rb
+      - run: ruby tests/homebrew_formula_test.rb
+      - run: ruby tests/auto_merge_test.rb

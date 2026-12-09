@@ -22,12 +22,12 @@ class TrustedMergeTest < Minitest::Test
   class FakeApi
     attr_accessor :pr, :rules, :events, :comments, :checks, :repo, :merge_response
     attr_accessor :base_sha, :comparison_base, :commits, :trees
-    attr_reader :merges, :posts, :updates, :enqueues
+    attr_reader :merges, :posts, :updates
 
     def initialize
       @repo = { "default_branch" => "main" }
       @pr = {
-        "number" => 1, "node_id" => "PR_test", "state" => "open", "draft" => false, "auto_merge" => nil,
+        "number" => 1, "state" => "open", "draft" => false, "auto_merge" => nil,
         "head" => { "sha" => HEAD, "repo" => { "full_name" => REPO } },
         "base" => { "ref" => "main", "repo" => { "full_name" => REPO } },
         "labels" => [{ "name" => "auto-merge" }]
@@ -40,7 +40,7 @@ class TrustedMergeTest < Minitest::Test
       @comments = []
       @checks = [{ "name" => "CI Gate", "head_sha" => HEAD, "app" => { "id" => 15368 }, "status" => "completed", "conclusion" => "success" }]
       @merge_response = { "merged" => true }
-      @merges, @posts, @updates, @enqueues = [], [], [], []
+      @merges, @posts, @updates = [], [], []
       @base_sha = BASE
       @comparison_base = BASE
       @commits = {}
@@ -86,11 +86,6 @@ class TrustedMergeTest < Minitest::Test
       raise "Unexpected update #{path}" unless path == "#{ROOT}/pulls/1/update-branch"
       @updates << head
       { "message" => "accepted" }
-    end
-
-    def enqueue(id, head)
-      @enqueues << [id, head]
-      { "data" => { "enqueuePullRequest" => { "mergeQueueEntry" => { "id" => "MQE_test" } } } }
     end
 
     def merge(path, head)
@@ -260,35 +255,6 @@ class TrustedMergeTest < Minitest::Test
       end
     end
     ci(head: NEXT)
-  end
-
-  def test_queue_enqueues_exact_head_once_without_sync_or_direct_merge
-    prepare_sync
-    @api.rules << { "type" => "merge_queue" }
-    label
-    ci
-    push
-    assert_equal [["PR_test", HEAD]], @api.enqueues
-    assert_empty @api.updates
-    assert_empty @api.merges
-  end
-
-  def test_queue_waits_for_gate_and_rejects_changed_head
-    @api.rules << { "type" => "merge_queue" }
-    @api.checks = []
-    label
-    assert_empty @api.enqueues
-    @api.pr["head"]["sha"] = NEXT
-    @api.checks = [{ "name" => "CI Gate", "head_sha" => NEXT, "app" => { "id" => 15368 }, "status" => "completed", "conclusion" => "success" }]
-    ci(head: NEXT)
-    assert_empty @api.enqueues
-  end
-
-  def test_queue_requires_trusted_required_gate
-    @api.rules = [{ "type" => "merge_queue" }]
-    label
-    assert_empty @api.enqueues
-    assert_empty @api.merges
   end
 
   def test_loose_gate_merges_approved_behind_head_without_sync
