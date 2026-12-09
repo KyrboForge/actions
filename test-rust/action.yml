@@ -1,0 +1,34 @@
+name: Test Rust
+description: Run locked all-target Rust tests using Cargo or opt-in nextest.
+inputs:
+  runner:
+    description: 'cargo (default) or nextest. Opt in only after checking test harness compatibility.'
+    default: cargo
+  doctests:
+    description: Also run library doctests (separate from all-target tests).
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Validate test runner
+      shell: bash
+      env:
+        TEST_RUNNER: ${{ inputs.runner }}
+        DOCTESTS: ${{ inputs.doctests }}
+      run: |
+        set -euo pipefail
+        case "$TEST_RUNNER" in cargo|nextest) ;; *) exit 1 ;; esac
+        case "$DOCTESTS" in true|false) ;; *) exit 1 ;; esac
+    - if: inputs.runner == 'nextest'
+      uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      with:
+        tool: cargo-nextest@0.9.152
+    - if: inputs.runner == 'cargo'
+      shell: bash
+      run: cargo test --locked --all-targets
+    - if: inputs.runner == 'nextest'
+      shell: bash
+      run: cargo nextest run --locked --all-targets --no-fail-fast --ignore-default-filter --no-tests=fail
+    - if: inputs.doctests == 'true'
+      shell: bash
+      run: cargo test --locked --doc

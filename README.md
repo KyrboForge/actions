@@ -83,26 +83,70 @@ editing a release branch. Restrict release branch writes to trusted automation.
 
 ## `setup-rust`
 
-Installs a Rust toolchain, optionally adds rustup components, and restores
-Cargo registry and compiled dependency artifacts through Rust Cache.
-The cache is scoped by runner OS/architecture, compiler, manifests/lockfile,
-job and the optional extra key. Use separate keys for different feature
-sets, runner images or instrumentation. Only pushes to the repository's
-default branch save caches; PRs restore them. Workspace crates are rebuilt.
-Caches are repository-local, not shared across organization repositories.
+Installs Rust and restores repository-local Cargo dependencies and build
+artifacts through Rust Cache. Cache misses must not change correctness.
+The cache key includes the compiler, OS/architecture, Cargo inputs, and
+the job or explicit shared scope. Workspace crates and Cargo-installed
+executables are not cached. Never place secrets in cached directories.
 
 ```yaml
 - uses: KyrboForge/actions/setup-rust@<full-commit-sha> # main
   with:
     components: clippy,rustfmt
+    shared-cache-key: native-debug
     cache-key: ${{ matrix.os }}-all-features
 - run: cargo test --locked --all-features
 ```
 
-Optional inputs: `toolchain` (defaults to stable), `components` (comma
-separated), `cache` (defaults to true), `cache-key`, and
-`cache-directories` (newline-separated additional paths). Disable caching
-for formatting-only jobs. Run after checkout and before Cargo commands.
+Cache policy:
+
+| Policy | Restore | Save |
+| --- | --- | --- |
+| `auto` (default) | yes | default-branch push or same-repository PR merge ref |
+| `restore-only` | yes | never |
+| `trusted` | yes | default-branch push, schedule or manual dispatch |
+| `pull-request` | yes | same-repository PR merge ref only |
+| `disabled` | no | never |
+
+The legacy `cache: 'false'` overrides every policy. Fork PRs can restore,
+but cannot save through this action. Never run untrusted PR code in a
+privileged event or check it out into a trusted cache writer. GitHub's
+cache service isolates PR merge refs from the default branch and other PRs;
+PRs can fall back to compatible default-branch caches. Other providers must
+preserve equivalent scope isolation before being used as trusted writers.
+
+Use `shared-cache-key` only for compatible jobs (e.g. a trusted warmer
+and native CI); leave it empty to retain job isolation. Separate extra
+keys for profiles, targets, runner images/providers, feature combinations
+and instrumentation. A tag release should use restore-only and a separate
+release scope populated on trusted main; do not share with debug jobs or
+cache final release binaries. The release cache is not enabled by this PR.
+
+Other inputs: `toolchain` (stable by default), `components`,
+`cache-directories` (additional paths, newline-separated). The
+`cache-hit` output indicates an exact match; a fallback or miss is not
+a test failure. Cache writes are best effort and entries are evictable.
+Disable cache for formatting-only jobs. Run after checkout.
+
+## `test-rust`
+
+Opt-in nextest runner for locked all-target tests; Cargo remains the
+default until a consumer verifies equivalent test coverage. Nextest is
+installed from a pinned tool version via a SHA-pinned installer.
+
+```yaml
+- uses: KyrboForge/actions/test-rust@<full-commit-sha> # main
+  with:
+    runner: nextest
+    doctests: 'true'
+```
+
+Doctests are separate and optional (the existing all-target Cargo command
+does not include them). Nextest disables default filtering and fails on
+an empty test set. Custom harnesses, examples/benches, feature matrices,
+coverage instrumentation, and tests relying on process-level state need
+consumer-specific parity checks. Keep Cargo where parity is not established.
+No automatic fallback after a test failure: failures remain failures.
 
 ## Rust platform matrix
 
