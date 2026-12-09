@@ -229,7 +229,7 @@ triggers, CI gates, permissions, environment and publishing order in the caller.
 Pin all shared actions to a merged main SHA. See [release examples](docs/rust-release.md).
 
 `generate-third-party-notices` optionally adds a deterministic `THIRD_PARTY_NOTICES.md` to
-Rust binary archives (default off, additive). See [third-party notices](docs/third-party-notices.md).
+Rust binary archives (default off, additive; `required` always generates from the dependency graph and rejects a pre-generated file). See [third-party notices](docs/third-party-notices.md).
 
 ## Versioning
 

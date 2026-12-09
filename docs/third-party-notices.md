@@ -44,7 +44,7 @@ dependencies (`about.toml`: `ignore-build-dependencies`, `ignore-dev-dependencie
   the declared repository) and generation fails if none can be derived;
 - MIT/BSD/ISC/Zlib/0BSD and similar: license text with the copyright holders only as far as the license
   file found by cargo-about contains them. If cargo-about falls back to a canonical SPDX template (as for
-  the fixtures, which carry no license files), the original copyright line is not available.
+  a fixture without license files), the original copyright line is not available.
 
 The shared policy accepts Apache-2.0, MIT, BSD-2/3-Clause, ISC, Unicode-3.0, Unicode-DFS-2016, Zlib, 0BSD
 and MPL-2.0. Anything else (or missing metadata) fails generation; use a custom configuration to widen it.
@@ -56,8 +56,8 @@ and MPL-2.0. Anything else (or missing metadata) fails generation; use a custom 
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `third-party-notices` | `off` | `off`: nothing. `optional`: on any failure emit a warning and package without notices. `required`: any failure fails the job before packaging; no archive or checksum is produced. Other values fail. |
-| `third-party-notices-file` | empty | Workspace-relative pre-generated Markdown, validated (heading, body, no unresolved license, MPL source links) instead of generating. Exclusive with the config input. |
-| `third-party-notices-config` | shared `about.toml` | Workspace-relative cargo-about configuration replacing the shared policy. |
+| `third-party-notices-file` | empty | `optional` mode only; rejected with an error in `required` mode. Workspace-relative pre-generated Markdown used instead of generating. Unvalidated beyond a structural check (heading, nonempty body, no unresolved license title, MPL source links): completeness against the dependency graph is not verified, so it is best-effort. Exclusive with the config input. |
+| `third-party-notices-config` | shared `about.toml` | Workspace-relative cargo-about configuration replacing the shared policy; allowed in `required` mode because notices are still generated from the graph by cargo-about. |
 | `binary`, `target` | required | Same as `build-rust-binary`. |
 | `package`, `manifest-path`, `features`, `all-features`, `no-default-features` | empty / `Cargo.toml` / false | Must match what was built. `build-rust-binary` accepts the same inputs for tests and build. |
 
@@ -106,8 +106,8 @@ Step-level use (jobs that follow the [release example](rust-release.md)):
 Inside `rust-release.yml` the sibling actions are referenced as `$/<path>`, GitHub's syntax resolving in
 the reusable workflow's own repository at its own commit (no unpinnable self-reference). actionlint 1.7.12
 does not know this syntax, so `.github/actionlint.yaml` ignores exactly that diagnostic for exactly those
-three references in `rust-release.yml`. **The `$/` resolution is unverified on a real runner until this
-PR's CI has run.** If it fails, replace the three references by SHA-pinned `KyrboForge/actions/...` references to a
+three references in `rust-release.yml`. CI calls `./.github/workflows/rust-release.yml` end to end (see
+[Validation](#validation)) so resolution is exercised on real runners; **it was not verifiable locally**. If it fails, replace the three references by SHA-pinned `KyrboForge/actions/...` references to a
 previously merged commit and drop the ignore.
 
 ## Validation
@@ -117,7 +117,18 @@ previously merged commit and drop the ignore.
   MPL source failing closed, optional warning, determinism across checkouts, tar.gz and zip contents,
   post-archive LF checksum, collision rejection and unchanged no-notice archives. Zip tests need `pwsh`.
 - `tests/rust_release_test.rb`: build flags and validation, workflow wiring, YAML and `bash -n`.
+- `tests/third_party_notices_test.rb` also generates against the committed `tests/fixtures/release-smoke`
+  (offline path crates with authentic MIT, Apache-2.0 and MPL-2.0 license files plus an Apache `NOTICE`)
+  and asserts crate names and versions, license texts, the NOTICE and the MPL Source Code Form link, and
+  determinism.
 - CI smoke job: `required` notices with a native Windows ZIP and checksum inspection.
+- CI end-to-end smoke (non-publishing): `release-smoke-off` and `release-smoke-required` call
+  `./.github/workflows/rust-release.yml` on the PR revision for the committed fixture on all six native
+  targets (distinct `asset-prefix` each). `verify-release-smoke` downloads the artifacts and runs
+  `verify-release-assets` plus `tests/verify-release-smoke.sh`: archive names, valid LF-only checksums,
+  README/LICENSE preserved, no `THIRD_PARTY_NOTICES.md` when off, expected notice content when required.
+  The fixture is built with `--manifest-path`; the root `.cargo/config.toml` (`target-dir = "target"`)
+  keeps the binary at `target/<triple>/release`, as `package-rust-binary` expects.
 
 ## Migration
 

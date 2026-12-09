@@ -58,6 +58,10 @@ try {
     if ($env:ALL_FEATURES -cnotin @('true', 'false') -or $env:NO_DEFAULT_FEATURES -cnotin @('true', 'false')) {
         throw 'Invalid Cargo feature flag'
     }
+    # A pre-generated file cannot be checked for completeness against the dependency graph.
+    if ($env:NOTICE_FILE -and $env:NOTICE_MODE -ceq 'required') {
+        throw 'third-party-notices-file is not supported with required notices; use generation (optionally with third-party-notices-config)'
+    }
     if ($env:NOTICE_FILE -and $env:NOTICE_CONFIG) { throw 'Choose a pre-generated notice or a cargo-about config' }
     $manifest = Get-WorkspaceFile $env:MANIFEST
     if ((Split-Path -Leaf $manifest) -cne 'Cargo.toml') { throw 'Expected a Cargo.toml manifest' }

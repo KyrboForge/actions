@@ -1,0 +1,8 @@
+[package]
+name = "smoke-mit"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+repository = "https://example.test/smoke-mit/v2.0.0"
+authors = ["Release Smoke Fixture"]
+publish = false

@@ -210,20 +210,32 @@ class ThirdPartyNoticesTest < Minitest::Test
     end
   end
 
-  def test_pre_generated_notice_validation_and_archive_collision
+  def test_required_rejects_pre_generated_notice_and_produces_no_package
+    dir = fixture
+    # Matching heading plus a placeholder body would otherwise pass while omitting every dependency.
+    File.write(File.join(dir, "manual.md"), "# Third-party notices for fixture\n\nplaceholder\n")
+    status, log, file = generate(dir, "NOTICE_FILE" => "manual.md")
+    refute status.success?, log
+    assert_includes log, "third-party-notices-file is not supported with required notices"
+    assert_nil file
+    refute File.exist?(File.join(dir, "dist"))
+  end
+
+  def test_optional_pre_generated_notice_validation_and_archive_collision
     dir = fixture
     input = File.join(dir, "manual.md")
     header = "# Third-party notices for fixture\n\n"
     ["", "# Third-party notices for wrong-package\n\nbody\n", header + "## License: UNKNOWN\nbody\n",
      header + "## License: MPL-2.0\n\n- mpl 0.2.0\n"].each do |content|
       File.write(input, content)
-      status, log, file = generate(dir, "NOTICE_FILE" => "manual.md")
-      refute status.success?, log
+      status, log, file = generate(dir, "NOTICE_MODE" => "optional", "NOTICE_FILE" => "manual.md")
+      assert status.success?, log
+      assert_includes log, "::warning::"
       assert_nil file
     end
     content = header + "## License: MPL-2.0\n\n- mpl 0.2.0 — [MPL Source Code Form](<https://example.test/mpl/v0.2.0>)\n\nLicense text\n"
     File.write(input, content)
-    status, log, notice = generate(dir, "NOTICE_FILE" => "manual.md")
+    status, log, notice = generate(dir, "NOTICE_MODE" => "optional", "NOTICE_FILE" => "manual.md")
     assert status.success?, log
     assert_equal content.b, File.binread(notice)
     File.write(File.join(dir, "third_party_notices.md"), "collision\n")
@@ -231,5 +243,33 @@ class ThirdPartyNoticesTest < Minitest::Test
     refute status.success?, log
     assert_includes log, "collides"
     refute File.exist?(archive)
+  end
+
+  def test_committed_release_smoke_fixture_generates_real_license_texts
+    texts = [File.join(@dir, "smoke-a"), File.join(@dir, "smoke-b")].map do |dir|
+      FileUtils.cp_r(File.join(ROOT, "tests/fixtures/release-smoke"), dir)
+      status, log, file = generate(dir, "BINARY" => "release-smoke")
+      assert status.success?, log
+      File.read(file, encoding: "UTF-8")
+    end
+    assert_equal texts[0], texts[1]
+    text = texts[0]
+    assert_includes text, "# Third-party notices for release-smoke"
+    ["`smoke-dual 1.2.3` (declared: MIT OR Apache-2.0)", "`smoke-mpl 0.4.1` (declared: MPL-2.0)",
+     "`smoke-mit 2.0.0` (declared: MIT)", "## License: Apache-2.0", "## License: MIT", "## License: MPL-2.0",
+     "Version 2.0, January 2004", "Mozilla Public License Version 2.0", "Permission is hereby granted, free of charge",
+     "Copyright (c) 2026 Release Smoke Fixture", "Release smoke NOTICE: attribution text for smoke-dual.",
+     "[MPL Source Code Form](<https://example.test/smoke-mpl/v0.4.1>)", "3.2. Distribution of Executable Form"].each do |expected|
+      assert_includes text, expected
+    end
+    refute_includes text, @dir
+  end
+
+  def test_required_accepts_a_custom_config_through_cargo_about
+    dir = fixture
+    File.write(File.join(dir, "about.toml"), "accepted = [\"MIT\", \"Apache-2.0\", \"ISC\"]\nignore-build-dependencies = true\nignore-dev-dependencies = true\n")
+    status, log, file = generate(dir, "NOTICE_CONFIG" => "about.toml")
+    assert status.success?, log
+    assert_includes File.read(file, encoding: "UTF-8"), "## License: MIT"
   end
 end

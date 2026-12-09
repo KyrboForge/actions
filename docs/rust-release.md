@@ -78,7 +78,8 @@ before retrying; the action does not overwrite published assets.
 
 The reusable `rust-release.yml` workflow accepts the same additive inputs (`third-party-notices`,
 `third-party-notices-file`, `third-party-notices-config`, `package`, `manifest-path`, `features`,
-`all-features`, `no-default-features`); defaults keep existing archives unchanged.
+`all-features`, `no-default-features`); defaults keep existing archives unchanged. `third-party-notices-file`
+is only accepted with `optional` (best-effort, completeness not verified); `required` always generates.
 
 ## Migration boundaries
 

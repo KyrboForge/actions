@@ -5,7 +5,7 @@ inputs:
     description: Notice handling (off, optional, or required).
     default: 'off'
   third-party-notices-file:
-    description: Workspace-relative pre-generated Markdown file to validate instead of generating.
+    description: Optional mode only (rejected when required). Workspace-relative pre-generated Markdown, structurally checked but not verified against the dependency graph.
     default: ''
   third-party-notices-config:
     description: Workspace-relative cargo-about configuration replacing the shared policy.

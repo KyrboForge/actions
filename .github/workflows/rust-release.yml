@@ -35,7 +35,7 @@ on:
         type: string
         default: 'off'
       third-party-notices-file:
-        description: Workspace-relative pre-generated notice file.
+        description: Optional mode only (rejected when required). Workspace-relative pre-generated notice file, not verified against the dependency graph.
         type: string
         default: ''
       third-party-notices-config:

@@ -16,7 +16,7 @@ runs:
         COUNT: ${{ inputs.count }}
       run: |
         set -euo pipefail
-        [[ "$COUNT" =~ ^[1-9][0-9]*$ ]]
+        [[ "$COUNT" =~ ^[1-9][0-9]*$ ]] || exit 1
         cd "$DIRECTORY"
         shopt -s nullglob dotglob
         files=(*)
@@ -24,18 +24,18 @@ runs:
         # A tar.gz also matches *.gz; enumerate once instead.
         archives=()
         for file in "${files[@]}"; do
-          [[ -f "$file" && ! -L "$file" ]]
+          [[ -f "$file" && ! -L "$file" ]] || exit 1
           case "$file" in
             *.tar.gz|*.zip|*.gz) archives+=("$file");;
             *.sha256) ;;
             *) echo "::error::Unexpected asset $file"; exit 1;;
           esac
         done
-        [[ ${#archives[@]} -eq "$COUNT" && ${#files[@]} -eq $((COUNT * 2)) ]]
+        [[ ${#archives[@]} -eq "$COUNT" && ${#files[@]} -eq $((COUNT * 2)) ]] || exit 1
         for archive in "${archives[@]}"; do
-          [[ "$archive" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+          [[ "$archive" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || exit 1
           manifest="$archive.sha256"
-          [[ -f "$manifest" ]]
+          [[ -f "$manifest" ]] || exit 1
           expected="$(sha256sum -- "$archive")"
           actual="$(tr -d '\r' < "$manifest")"
           [[ "$actual" == "$expected" ]] || { echo "::error::Invalid SHA-256 manifest for $archive"; exit 1; }

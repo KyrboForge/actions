@@ -155,4 +155,15 @@ class RustReleaseTest < Minitest::Test
     refute notices["continue-on-error"]
     assert_equal "${{ steps.notices.outputs.file }}", package.dig("with", "third-party-notices-file")
   end
+
+  def test_ci_smokes_the_reusable_workflow_with_distinct_artifacts_and_read_only_permissions
+    jobs = YAML.load_file(File.join(ROOT, ".github/workflows/ci.yml")).fetch("jobs")
+    calls = %w[release-smoke-off release-smoke-required].map { |name| jobs.fetch(name) }
+    assert_equal ["./.github/workflows/rust-release.yml"], calls.map { |job| job.fetch("uses") }.uniq
+    assert_equal %w[release-smoke-off release-smoke-required], calls.map { |job| job.dig("with", "asset-prefix") }
+    assert_equal [nil, "required"], calls.map { |job| job.dig("with", "third-party-notices") }
+    calls.each { |job| refute job.key?("secrets") || job.key?("permissions") }
+    assert_equal %w[release-smoke-off release-smoke-required], jobs.fetch("verify-release-smoke").fetch("needs")
+    assert_includes jobs.dig("ci-gate", "needs"), "verify-release-smoke"
+  end
 end

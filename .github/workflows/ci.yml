@@ -175,6 +175,61 @@ jobs:
           directory: dist
           count: '1'
 
+  # Non-publishing end-to-end calls of the reusable release workflow at this revision. The synthetic
+  # fixture's target dir is pinned to ./target by the root .cargo/config.toml. Distinct prefixes keep artifacts apart.
+  release-smoke-off:
+    uses: ./.github/workflows/rust-release.yml
+    with:
+      binary: release-smoke
+      manifest-path: tests/fixtures/release-smoke/Cargo.toml
+      asset-prefix: release-smoke-off
+      extra-files: |
+        tests/fixtures/release-smoke/README.md
+        tests/fixtures/release-smoke/LICENSE
+
+  release-smoke-required:
+    uses: ./.github/workflows/rust-release.yml
+    with:
+      binary: release-smoke
+      manifest-path: tests/fixtures/release-smoke/Cargo.toml
+      asset-prefix: release-smoke-required
+      third-party-notices: required
+      extra-files: |
+        tests/fixtures/release-smoke/README.md
+        tests/fixtures/release-smoke/LICENSE
+
+  verify-release-smoke:
+    name: Verify downloaded release smoke artifacts
+    needs: [release-smoke-off, release-smoke-required]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-smoke-off-*
+          merge-multiple: true
+          path: assets/off
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-smoke-required-*
+          merge-multiple: true
+          path: assets/required
+      - uses: ./verify-release-assets
+        with:
+          directory: assets/off
+          count: '6'
+      - uses: ./verify-release-assets
+        with:
+          directory: assets/required
+          count: '6'
+      - name: Verify archive names, LF checksums and notice inventories
+        run: |
+          tests/verify-release-smoke.sh assets/off release-smoke-off off
+          tests/verify-release-smoke.sh assets/required release-smoke-required required
+
   ci-gate-contract:
     name: CI Gate contract
     runs-on: ubuntu-latest
@@ -267,7 +322,7 @@ jobs:
   ci-gate:
     name: CI Gate
     if: ${{ always() }}
-    needs: [validate, rust-platform-matrix, rust-platform-override, validate-rust-matrix, rust-setup-smoke, ci-gate-contract, homebrew-formula-contract, trusted-merge-contract]
+    needs: [validate, rust-platform-matrix, rust-platform-override, validate-rust-matrix, rust-setup-smoke, release-smoke-off, release-smoke-required, verify-release-smoke, ci-gate-contract, homebrew-formula-contract, trusted-merge-contract]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -1,0 +1,8 @@
+[package]
+name = "smoke-mpl"
+version = "0.4.1"
+edition = "2021"
+license = "MPL-2.0"
+repository = "https://example.test/smoke-mpl/v0.4.1"
+authors = ["Release Smoke Fixture"]
+publish = false
