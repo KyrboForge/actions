@@ -192,7 +192,7 @@ jobs:
           cargo build --locked --target-dir target-sccache-smoke
           sccache --show-stats
 
-# Non-publishing end-to-end calls of the reusable release workflow at this revision. The synthetic
+  # Non-publishing end-to-end calls of the reusable release workflow at this revision. The synthetic
   # fixture's target dir is pinned to ./target by the root .cargo/config.toml. Distinct prefixes keep artifacts apart.
   release-smoke-off:
     uses: ./.github/workflows/rust-release.yml
