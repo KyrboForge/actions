@@ -217,7 +217,7 @@ jobs:
 
               # Re-read live state/approval before the conditional merge. GitHub
               # enforces all required checks/reviews; no admin bypass is used.
-              return unless gate_required?(base)
+              return unless protected_by_checks?(base)
               return unless eligible?(@api.get(path), head, base)
               latest = approval_event(number)
               return unless latest && latest["id"] == event["id"]
