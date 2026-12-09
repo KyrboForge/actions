@@ -1,15 +1,4 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "github>KyrboForge/actions:renovate-preset"
-  ],
-  "packageRules": [
-    {
-      "description": "Require manual merge until repository CI Gate policy is verified",
-      "matchPackageNames": [
-        "*"
-      ],
-      "automerge": false
-    }
-  ]
+  "extends": ["github>KyrboForge/actions:renovate-preset"]
 }
