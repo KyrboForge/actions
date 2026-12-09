@@ -1,5 +1,11 @@
 # KyrboForge Actions
 
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_actions&metric=alert_status)](https://sonarcloud.io/dashboard?id=KyrboForge_actions)
+[![Maintainability](https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_actions&metric=sqale_rating)](https://sonarcloud.io/dashboard?id=KyrboForge_actions)
+[![Reliability](https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_actions&metric=reliability_rating)](https://sonarcloud.io/dashboard?id=KyrboForge_actions)
+[![Security](https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_actions&metric=security_rating)](https://sonarcloud.io/dashboard?id=KyrboForge_actions)
+[![Duplicated Lines](https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_actions&metric=duplicated_lines_density)](https://sonarcloud.io/dashboard?id=KyrboForge_actions)
+
 Small, reusable GitHub Actions maintained by KyrboForge.
 
 ## SonarQube Cloud
