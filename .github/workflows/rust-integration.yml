@@ -5,6 +5,15 @@ on:
       runner:
         type: string
         default: ubuntu-24.04
+      test-runner:
+        type: string
+        default: cargo
+      verify-build:
+        type: boolean
+        default: true
+      doctests:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -13,4 +22,8 @@ jobs:
     with:
       platforms: '["ubuntu-24.04"]'
       quality: false
+      test-runner: ${{ inputs.test-runner }}
+      verify-build: ${{ inputs.verify-build }}
+      doctests: ${{ inputs.doctests }}
+      cache-policy: trusted
       runner-overrides: ${{ format('{{"ubuntu-24.04":{0}}}', toJSON(inputs.runner)) }}
