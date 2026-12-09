@@ -44,6 +44,14 @@ jobs:
         run: ruby tests/rust_cache_policy_test.rb
       - name: Test release action contracts
         run: ruby tests/rust_release_test.rb
+      - name: Install cargo-about for offline fixtures
+        shell: pwsh
+        run: |
+          $directory = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/rust-notices-tool"
+          $tool = ./generate-third-party-notices/install-cargo-about.ps1 -Directory $directory.FullName
+          "CARGO_ABOUT_PATH=$tool" >> $env:GITHUB_ENV
+      - name: Test third-party notice contracts offline
+        run: ruby tests/third_party_notices_test.rb
       - name: Test conservative Rust matrix policy
         run: python3 -m unittest discover -s rust-change-detection -p 'test_*.py'
       - uses: ./actionlint
@@ -86,7 +94,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p src
-          printf '[package]\nname = "rust-ci-smoke"\nversion = "0.1.0"\nedition = "2024"\n' > Cargo.toml
+          printf '[package]\nname = "rust-ci-smoke"\nversion = "0.1.0"\nedition = "2024"\nlicense = "MIT"\n' > Cargo.toml
           printf 'pub fn smoke() -> bool { true }\n' > src/lib.rs
           printf 'version = 4\n\n[[package]]\nname = "rust-ci-smoke"\nversion = "0.1.0"\n' > Cargo.lock
       - uses: ./setup-rust
@@ -128,17 +136,99 @@ jobs:
         with:
           binary: rust-ci-smoke
           target: ${{ steps.fixture.outputs.target }}
+      - if: matrix.os == 'windows-2025'
+        id: notices
+        uses: ./generate-third-party-notices
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        with:
+          third-party-notices: required
+          binary: rust-ci-smoke
+          target: ${{ steps.fixture.outputs.target }}
       - uses: ./package-rust-binary
         with:
           binary: rust-ci-smoke
           target: ${{ steps.fixture.outputs.target }}
           asset: rust-ci-smoke-${{ steps.fixture.outputs.target }}
           extra-files: Cargo.toml
+          third-party-notices-file: ${{ steps.notices.outputs.file }}
+      - if: runner.os == 'Windows'
+        name: Verify native ZIP and LF checksum
+        shell: pwsh
+        env:
+          TARGET: ${{ steps.fixture.outputs.target }}
+          EXPECT_NOTICE: ${{ matrix.os == 'windows-2025' }}
+        run: |
+          $archive = Get-Item -LiteralPath "dist/rust-ci-smoke-$env:TARGET.zip"
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
+          try {
+            $expected = @('rust-ci-smoke.exe', 'Cargo.toml')
+            if ($env:EXPECT_NOTICE -eq 'true') { $expected += 'THIRD_PARTY_NOTICES.md' }
+            if (Compare-Object $expected $zip.Entries.FullName) { throw 'Unexpected ZIP inventory' }
+          } finally { $zip.Dispose() }
+          $digest = (Get-FileHash -LiteralPath $archive.FullName).Hash.ToLowerInvariant()
+          $checksum = [IO.File]::ReadAllText("$($archive.FullName).sha256")
+          if ($checksum -cne "$digest  $($archive.Name)`n") { throw 'Invalid ZIP checksum or line endings' }
       - if: runner.os == 'Linux'
         uses: ./verify-release-assets
         with:
           directory: dist
           count: '1'
+
+  # Non-publishing end-to-end calls of the reusable release workflow at this revision. The synthetic
+  # fixture's target dir is pinned to ./target by the root .cargo/config.toml. Distinct prefixes keep artifacts apart.
+  release-smoke-off:
+    uses: ./.github/workflows/rust-release.yml
+    with:
+      binary: release-smoke
+      manifest-path: tests/fixtures/release-smoke/Cargo.toml
+      asset-prefix: release-smoke-off
+      extra-files: |
+        tests/fixtures/release-smoke/README.md
+        tests/fixtures/release-smoke/LICENSE
+
+  release-smoke-required:
+    uses: ./.github/workflows/rust-release.yml
+    with:
+      binary: release-smoke
+      manifest-path: tests/fixtures/release-smoke/Cargo.toml
+      asset-prefix: release-smoke-required
+      third-party-notices: required
+      extra-files: |
+        tests/fixtures/release-smoke/README.md
+        tests/fixtures/release-smoke/LICENSE
+
+  verify-release-smoke:
+    name: Verify downloaded release smoke artifacts
+    needs: [release-smoke-off, release-smoke-required]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-smoke-off-*
+          merge-multiple: true
+          path: assets/off
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-smoke-required-*
+          merge-multiple: true
+          path: assets/required
+      - uses: ./verify-release-assets
+        with:
+          directory: assets/off
+          count: '6'
+      - uses: ./verify-release-assets
+        with:
+          directory: assets/required
+          count: '6'
+      - name: Verify archive names, LF checksums and notice inventories
+        run: |
+          tests/verify-release-smoke.sh assets/off release-smoke-off off
+          tests/verify-release-smoke.sh assets/required release-smoke-required required
 
   ci-gate-contract:
     name: CI Gate contract
@@ -232,7 +322,7 @@ jobs:
   ci-gate:
     name: CI Gate
     if: ${{ always() }}
-    needs: [validate, rust-platform-matrix, rust-platform-override, validate-rust-matrix, rust-setup-smoke, ci-gate-contract, homebrew-formula-contract, trusted-merge-contract]
+    needs: [validate, rust-platform-matrix, rust-platform-override, validate-rust-matrix, rust-setup-smoke, release-smoke-off, release-smoke-required, verify-release-smoke, ci-gate-contract, homebrew-formula-contract, trusted-merge-contract]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

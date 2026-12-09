@@ -10,6 +10,18 @@ inputs:
   package:
     description: Optional Cargo package name.
     default: ''
+  manifest-path:
+    description: Optional workspace-relative path to Cargo.toml.
+    default: ''
+  features:
+    description: Space- or comma-separated Cargo features.
+    default: ''
+  all-features:
+    description: Enable all Cargo features.
+    default: 'false'
+  no-default-features:
+    description: Disable default Cargo features.
+    default: 'false'
   test:
     description: Run locked all-target tests before building.
     default: 'false'
@@ -21,13 +33,32 @@ runs:
         BINARY: ${{ inputs.binary }}
         TARGET: ${{ inputs.target }}
         PACKAGE: ${{ inputs.package }}
+        MANIFEST: ${{ inputs.manifest-path }}
+        FEATURES: ${{ inputs.features }}
+        ALL_FEATURES: ${{ inputs.all-features }}
+        NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
         RUN_TESTS: ${{ inputs.test }}
       run: |
         set -euo pipefail
-        [[ "$BINARY" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && "$TARGET" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]
-        [[ "$RUN_TESTS" == true || "$RUN_TESTS" == false ]]
+        [[ "$BINARY" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && "$TARGET" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 1
+        for flag in "$RUN_TESTS" "$ALL_FEATURES" "$NO_DEFAULT_FEATURES"; do
+          [[ "$flag" == true || "$flag" == false ]] || exit 1
+        done
         set --
-        if [[ -n "$PACKAGE" ]]; then set -- --package "$PACKAGE"; fi
+        if [[ -n "$PACKAGE" ]]; then
+          [[ "$PACKAGE" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 1
+          set -- --package "$PACKAGE"
+        fi
+        if [[ -n "$MANIFEST" ]]; then
+          [[ "$MANIFEST" =~ ^([A-Za-z0-9._-]+/)*Cargo\.toml$ && "/$MANIFEST/" != */../* ]] || exit 1
+          set -- "$@" --manifest-path "$MANIFEST"
+        fi
+        if [[ -n "$FEATURES" ]]; then
+          [[ "$FEATURES" =~ ^[A-Za-z0-9_][A-Za-z0-9_.+?/-]*([\ ,]+[A-Za-z0-9_][A-Za-z0-9_.+?/-]*)*$ ]] || exit 1
+          set -- "$@" --features "$FEATURES"
+        fi
+        if [[ "$ALL_FEATURES" == true ]]; then set -- "$@" --all-features; fi
+        if [[ "$NO_DEFAULT_FEATURES" == true ]]; then set -- "$@" --no-default-features; fi
         rustup target add "$TARGET"
         if [[ "$RUN_TESTS" == true ]]; then cargo test --locked --all-targets "$@"; fi
         cargo build --locked --release --target "$TARGET" --bin "$BINARY" "$@"

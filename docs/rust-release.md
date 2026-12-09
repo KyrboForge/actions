@@ -7,8 +7,9 @@ All examples use a placeholder for a merged main SHA.
 | --- | --- |
 | validate-rust-release | Checkout with full history and tags, set up Rust, validate current version tag against a selected Cargo package and main ancestry. |
 | rust-release-matrix.yml | Six native Linux/macOS/Windows targets; reusable workflow outputs a matrix. |
-| build-rust-binary | Build a locked release binary, optionally run all-target tests; Rust is already installed. |
-| package-rust-binary | Native smoke checks and tar.gz/zip packaging; explicit asset basename, optional extra files and per-archive SHA-256. |
+| build-rust-binary | Build a locked release binary, optionally run all-target tests; Rust is already installed. Optional `manifest-path`, `features`, `all-features`, `no-default-features` apply to tests and build alike. |
+| generate-third-party-notices | Opt-in (`off` default), deterministic `THIRD_PARTY_NOTICES.md` for the locked dependency set of one target. See [third-party notices](third-party-notices.md). |
+| package-rust-binary | Native smoke checks and tar.gz/zip packaging; explicit asset basename, optional extra files, optional `third-party-notices-file` and per-archive SHA-256 (LF-only, written after the final archive). |
 | verify-release-assets | Linux verification of exact archive count, file names and matching individual checksums. |
 | github-release | Create a verified draft on an existing tag or publish it without replacing existing assets. |
 | publish-rust-crate | Trusted Publishing within the existing caller job; requires id-token: write and an appropriately registered publisher. |
@@ -74,6 +75,11 @@ In a tag-triggered publishing job, after downloading the artifacts and setting u
 Keep contents: write and id-token: write confined to the publishing job.
 Do not run publishing on pull requests. A pre-existing draft must be inspected
 before retrying; the action does not overwrite published assets.
+
+The reusable `rust-release.yml` workflow accepts the same additive inputs (`third-party-notices`,
+`third-party-notices-file`, `third-party-notices-config`, `package`, `manifest-path`, `features`,
+`all-features`, `no-default-features`); defaults keep existing archives unchanged. `third-party-notices-file`
+is only accepted with `optional` (best-effort, completeness not verified); `required` always generates.
 
 ## Migration boundaries
 

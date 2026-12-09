@@ -5,11 +5,41 @@ on:
       binary:
         type: string
         required: true
+      package:
+        description: Cargo package containing the release binary.
+        type: string
+        default: ''
+      manifest-path:
+        description: Optional workspace-relative path to Cargo.toml.
+        type: string
+        default: ''
+      features:
+        description: Space- or comma-separated Cargo features.
+        type: string
+        default: ''
+      all-features:
+        type: boolean
+        default: false
+      no-default-features:
+        type: boolean
+        default: false
       asset-prefix:
         description: Prefix before target triple (including version if required).
         type: string
         required: true
       extra-files:
+        type: string
+        default: ''
+      third-party-notices:
+        description: Notice handling (off, optional, or required).
+        type: string
+        default: 'off'
+      third-party-notices-file:
+        description: Optional mode only (rejected when required). Workspace-relative pre-generated notice file, not verified against the dependency graph.
+        type: string
+        default: ''
+      third-party-notices-config:
+        description: Workspace-relative cargo-about configuration replacing the shared policy.
         type: string
         default: ''
       runner-overrides:
@@ -45,17 +75,38 @@ jobs:
       - uses: KyrboForge/actions/setup-rust@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           cache: 'false'
-      - uses: KyrboForge/actions/build-rust-binary@0f59052b4081bf92d302ba630657258902a98e79 # main
+      # $/ resolves in this reusable workflow's repository at its own commit.
+      - uses: $/build-rust-binary
         with:
           binary: ${{ inputs.binary }}
           target: ${{ matrix.target }}
+          package: ${{ inputs.package }}
+          manifest-path: ${{ inputs.manifest-path }}
+          features: ${{ inputs.features }}
+          all-features: ${{ inputs.all-features && 'true' || 'false' }}
+          no-default-features: ${{ inputs.no-default-features && 'true' || 'false' }}
           test: ${{ inputs.tests-already-validated && 'false' || 'true' }}
-      - uses: KyrboForge/actions/package-rust-binary@0f59052b4081bf92d302ba630657258902a98e79 # main
+      - if: inputs.third-party-notices != 'off'
+        id: notices
+        uses: $/generate-third-party-notices
+        with:
+          third-party-notices: ${{ inputs.third-party-notices }}
+          third-party-notices-file: ${{ inputs.third-party-notices-file }}
+          third-party-notices-config: ${{ inputs.third-party-notices-config }}
+          binary: ${{ inputs.binary }}
+          target: ${{ matrix.target }}
+          package: ${{ inputs.package }}
+          manifest-path: ${{ inputs.manifest-path || 'Cargo.toml' }}
+          features: ${{ inputs.features }}
+          all-features: ${{ inputs.all-features && 'true' || 'false' }}
+          no-default-features: ${{ inputs.no-default-features && 'true' || 'false' }}
+      - uses: $/package-rust-binary
         with:
           binary: ${{ inputs.binary }}
           target: ${{ matrix.target }}
           asset: ${{ inputs.asset-prefix }}-${{ matrix.target }}
           extra-files: ${{ inputs.extra-files }}
+          third-party-notices-file: ${{ steps.notices.outputs.file }}
           checksum: ${{ inputs.checksum && 'true' || 'false' }}
           smoke-version: ${{ inputs.smoke-version && 'true' || 'false' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

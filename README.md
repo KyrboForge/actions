@@ -228,6 +228,9 @@ These actions run inside the caller's jobs. Keep repository-specific release
 triggers, CI gates, permissions, environment and publishing order in the caller.
 Pin all shared actions to a merged main SHA. See [release examples](docs/rust-release.md).
 
+`generate-third-party-notices` optionally adds a deterministic `THIRD_PARTY_NOTICES.md` to
+Rust binary archives (default off, additive; `required` always generates from the dependency graph and rejects a pre-generated file). See [third-party notices](docs/third-party-notices.md).
+
 ## Versioning
 
 Consumers should pin each shared action and reusable workflow to a full commit SHA with an inline `# main` comment. This preserves reproducibility and lets Renovate track the default branch. Configure the GitHub Actions manager to pin digests and group updates from `KyrboForge/actions` in the same PR, keeping the consumer's existing merge policy.

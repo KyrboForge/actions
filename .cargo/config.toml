@@ -1,0 +1,5 @@
+# Cargo reads config from the invocation directory, not the manifest directory. Keep binaries of
+# `--manifest-path` builds (the release smoke fixture) at <workspace>/target/<triple>/release,
+# where package-rust-binary expects them.
+[build]
+target-dir = "target"

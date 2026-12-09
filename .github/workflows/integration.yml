@@ -22,6 +22,13 @@ jobs:
         with:
           persist-credentials: false
       - run: ruby tests/rust_release_test.rb
+      - name: Install cargo-about for offline fixtures
+        shell: pwsh
+        run: |
+          $directory = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/rust-notices-tool"
+          $tool = ./generate-third-party-notices/install-cargo-about.ps1 -Directory $directory.FullName
+          "CARGO_ABOUT_PATH=$tool" >> $env:GITHUB_ENV
+      - run: ruby tests/third_party_notices_test.rb
       - run: ruby tests/homebrew_formula_test.rb
       - run: ruby tests/auto_merge_test.rb
       - run: python3 -m unittest discover -s rust-change-detection -p 'test_*.py'

@@ -1,0 +1,13 @@
+[package]
+name = "release-smoke"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+smoke-dual = { path = "crates/dual" }
+smoke-mpl = { path = "crates/mpl" }
+smoke-mit = { path = "crates/mit" }
+
+[workspace]

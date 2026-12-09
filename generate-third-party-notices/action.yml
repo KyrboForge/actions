@@ -1,0 +1,55 @@
+name: Generate Rust third-party notices
+description: Generate or validate third-party notices for a locked Rust binary release.
+inputs:
+  third-party-notices:
+    description: Notice handling (off, optional, or required).
+    default: 'off'
+  third-party-notices-file:
+    description: Optional mode only (rejected when required). Workspace-relative pre-generated Markdown, structurally checked but not verified against the dependency graph.
+    default: ''
+  third-party-notices-config:
+    description: Workspace-relative cargo-about configuration replacing the shared policy.
+    default: ''
+  binary:
+    description: Cargo binary name.
+    required: true
+  target:
+    description: Rust target triple.
+    required: true
+  package:
+    description: Cargo package name, required for virtual workspaces.
+    default: ''
+  manifest-path:
+    description: Workspace-relative path to Cargo.toml.
+    default: Cargo.toml
+  features:
+    description: Space- or comma-separated Cargo features.
+    default: ''
+  all-features:
+    description: Enable all Cargo features.
+    default: 'false'
+  no-default-features:
+    description: Disable default Cargo features.
+    default: 'false'
+outputs:
+  file:
+    description: Absolute path to the validated notice file, or empty when no file was produced.
+    value: ${{ steps.notices.outputs.file }}
+runs:
+  using: composite
+  steps:
+    - id: notices
+      if: inputs.third-party-notices != 'off'
+      shell: pwsh
+      env:
+        NOTICE_MODE: ${{ inputs.third-party-notices }}
+        NOTICE_FILE: ${{ inputs.third-party-notices-file }}
+        NOTICE_CONFIG: ${{ inputs.third-party-notices-config }}
+        BINARY: ${{ inputs.binary }}
+        TARGET: ${{ inputs.target }}
+        PACKAGE: ${{ inputs.package }}
+        MANIFEST: ${{ inputs.manifest-path }}
+        FEATURES: ${{ inputs.features }}
+        ALL_FEATURES: ${{ inputs.all-features }}
+        NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
+      run: '& "$env:GITHUB_ACTION_PATH/generate.ps1"'
