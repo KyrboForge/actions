@@ -1,0 +1,16 @@
+name: Rust integration
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: ubuntu-24.04
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/rust-ci.yml
+    with:
+      platforms: '["ubuntu-24.04"]'
+      quality: false
+      runner-overrides: ${{ format('{{"ubuntu-24.04":{0}}}', toJSON(inputs.runner)) }}

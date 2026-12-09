@@ -137,7 +137,7 @@ jobs:
             private
 
             def valid_head?(head)
-              head.is_a?(String) && head.match?(/\A[0-9a-f]{40}\z/)
+              head.is_a?(String) && head.match?(/\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/)
             end
 
             def eligible?(pr, head, base)

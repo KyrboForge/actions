@@ -42,6 +42,9 @@ jobs:
 
       - name: Test release action contracts
         run: ruby tests/rust_release_test.rb
+      - name: Test conservative Rust matrix policy
+        run: python3 -m unittest discover -s rust-change-detection -p 'test_*.py'
+      - uses: ./actionlint
 
   rust-platform-matrix:
     uses: ./.github/workflows/rust-platform-matrix.yml

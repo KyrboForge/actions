@@ -29,6 +29,9 @@ on:
     secrets:
       release-app-private-key:
         required: true
+      RELEASE_APP_PRIVATE_KEY:
+        description: Optional repository secret fallback used by manual dispatch.
+        required: false
   workflow_dispatch:
     inputs:
       package:
