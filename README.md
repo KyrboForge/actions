@@ -392,6 +392,22 @@ jobs:
 Never checkout PR code or run its scripts in this privileged caller. The
 reusable workflow only uses the API, not untrusted code or artifacts.
 
+### Stacked pull requests
+
+Stack dependent changes using the preceding PR's head branch as the
+child PR's base. Never enable native auto-merge or apply `auto-merge`
+to a child targeting an intermediate branch. The trusted-label workflow
+only accepts the repository's default branch, even if an intermediate
+branch has required checks.
+
+Merge the stack bottom-up, always into the default branch. After a
+parent is squash-merged, restack the remaining commits on the updated
+default branch (exclude the already merged parent commits), retarget the
+next PR, inspect its diff, and require fresh CI and head-bound approval.
+Only then apply `auto-merge`. Preserve the original intermediate head
+until the remaining stack is safely restacked. Never use an automatic
+merge into the parent branch as a substitute for restacking.
+
 ### Semantics and limitations
 
 - Add `auto-merge` after reviewing the current PR head. If CI has not yet
