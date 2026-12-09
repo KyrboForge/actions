@@ -227,6 +227,43 @@ This changes the Intel runner only; other platforms keep existing routes.
 An explicit legacy Linux integration `runner` input takes precedence.
 With no explicit input, integration follows the shared CI map.
 
+## Runner comparison benchmark
+
+Use the reusable `rust-runner-benchmark.yml` workflow from a consumer's
+manual default-branch workflow. It compares two explicitly provisioned
+runner labels on the same revision and native Rust host, with identical
+test runner, toolchain and build options. Both jobs start with a fresh
+target directory, cache disabled, and dependencies fetched separately;
+the second pass reuses the first pass's local target. GitHub step and job
+timings report first/repeated tests, build, setup and fetch; queue times
+and billing must be compared separately. Run at least three trials before
+choosing a provider, and compare total billed minutes as well as elapsed time.
+
+```yaml
+name: Benchmark native runners
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    uses: KyrboForge/actions/.github/workflows/rust-runner-benchmark.yml@<merged-sha>
+    with:
+      baseline-runner: macos-15-intel
+      candidate-runner: macos-15-large
+      expected-host: x86_64-apple-darwin
+      test-runner: nextest
+```
+
+The example requires separately provisioning the paid Intel runner.
+For Apple Silicon, use the actual provisioned alternate runner label
+and `aarch64-apple-darwin` as expected host. Do not configure production
+routing before a successful benchmark. This generic benchmark tests root
+Cargo workspace all-targets/default features; projects with special
+feature matrices, coverage or fixtures require a representative
+project-specific comparison too. No runner is provisioned or activated by
+this workflow, and it does not run on PRs or automatically on push.
+
 ## Rust platform matrix
 
 The reusable matrix workflow defaults to native Linux, macOS and Windows

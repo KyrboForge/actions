@@ -1,0 +1,110 @@
+name: Compare native Rust runners
+on:
+  workflow_call:
+    inputs:
+      baseline-runner:
+        description: Existing provisioned runner label.
+        type: string
+        required: true
+      candidate-runner:
+        description: Candidate provisioned runner label.
+        type: string
+        required: true
+      expected-host:
+        description: Required native rustc host triple on both runners.
+        type: string
+        required: true
+      toolchain:
+        description: Identical Rust toolchain for both sides; prefer a pinned version.
+        type: string
+        default: stable
+      test-runner:
+        description: Same test runner for both sides (cargo or nextest).
+        type: string
+        default: cargo
+      verify-build:
+        description: Include normal cargo build on both sides.
+        type: boolean
+        default: true
+      doctests:
+        description: Include doctests on both sides.
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require deliberate trusted manual benchmark
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASELINE: ${{ inputs.baseline-runner }}
+          CANDIDATE: ${{ inputs.candidate-runner }}
+          HOST: ${{ inputs.expected-host }}
+          TEST_RUNNER: ${{ inputs.test-runner }}
+        run: |
+          set -euo pipefail
+          [[ "$EVENT" == workflow_dispatch && -n "$DEFAULT_BRANCH" && "$REF" == "refs/heads/$DEFAULT_BRANCH" ]] || exit 1
+          case "$TEST_RUNNER" in cargo|nextest) ;; *) exit 1 ;; esac
+          for value in "$BASELINE" "$CANDIDATE" "$HOST"; do
+            [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || exit 1
+          done
+  benchmark:
+    needs: guard
+    name: Benchmark / ${{ matrix.variant }} / ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: baseline
+            runner: ${{ inputs.baseline-runner }}
+          - variant: candidate
+            runner: ${{ inputs.candidate-runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: $/setup-rust
+        with:
+          cache: 'false'
+          toolchain: ${{ inputs.toolchain }}
+      - name: Verify native host and isolate target
+        shell: bash
+        env:
+          EXPECTED: ${{ inputs.expected-host }}
+        run: |
+          set -euo pipefail
+          actual=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+          [[ "$actual" == "$EXPECTED" ]] || { echo "::error::Unexpected native host: $actual"; exit 1; }
+          temp="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Windows ]]; then temp=$(cygpath -u "$temp"); fi
+          target=$(mktemp -d "$temp/rust-benchmark.XXXXXX")
+          if [[ "$RUNNER_OS" == Windows ]]; then target=$(cygpath -w "$target"); fi
+          printf 'CARGO_TARGET_DIR=%s\nCARGO_INCREMENTAL=0\n' "$target" >> "$GITHUB_ENV"
+          rustc -vV
+          cargo -V
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+      - name: First test run (fresh target)
+        uses: $/test-rust
+        with:
+          runner: ${{ inputs.test-runner }}
+          doctests: ${{ inputs.doctests && 'true' || 'false' }}
+      - if: inputs.verify-build
+        name: First normal build
+        run: cargo build --locked
+      - name: Repeat test run (warm target)
+        uses: $/test-rust
+        with:
+          runner: ${{ inputs.test-runner }}
+          doctests: ${{ inputs.doctests && 'true' || 'false' }}
+      - if: inputs.verify-build
+        name: Repeat normal build
+        run: cargo build --locked
