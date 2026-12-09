@@ -27,8 +27,9 @@ for target in $targets; do
   expected="LICENSE README.md $binary"
   [[ "$mode" == off ]] || expected="$expected THIRD_PARTY_NOTICES.md"
   [[ "$(printf '%s\n' "$names" | grep -v '^$' | sort | tr '\n' ' ')" == "$(printf '%s\n' $expected | sort | tr '\n' ' ')" ]] || fail "Unexpected inventory in $archive: $names"
-  [[ "$(extract README.md)" == "$(cat "$(dirname "$0")/fixtures/release-smoke/README.md")" ]] || fail "README.md changed in $archive"
-  [[ "$(extract LICENSE)" == "$(cat "$(dirname "$0")/fixtures/release-smoke/LICENSE")" ]] || fail "LICENSE changed in $archive"
+  # Extra files are copied verbatim; a Windows checkout may have converted them to CRLF, so compare modulo CR.
+  [[ "$(extract README.md | tr -d '\r')" == "$(cat "$(dirname "$0")/fixtures/release-smoke/README.md")" ]] || fail "README.md changed in $archive"
+  [[ "$(extract LICENSE | tr -d '\r')" == "$(cat "$(dirname "$0")/fixtures/release-smoke/LICENSE")" ]] || fail "LICENSE changed in $archive"
   [[ "$mode" == required ]] || continue
 
   notice="$(extract THIRD_PARTY_NOTICES.md)"
