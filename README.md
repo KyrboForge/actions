@@ -148,6 +148,42 @@ coverage instrumentation, and tests relying on process-level state need
 consumer-specific parity checks. Keep Cargo where parity is not established.
 No automatic fallback after a test failure: failures remain failures.
 
+## Shared native CI and cache warm-up
+
+`rust-ci.yml` uses the setup/test actions at the same immutable revision
+as the reusable workflow. It accepts `test-runner: nextest`,
+`doctests: true`, and `verify-build: false` (only after validating that
+the normal non-test dependency graph is covered). Existing defaults
+remain Cargo, no doctests, and normal build verification.
+
+Native debug cache keys include both platform and configured runner
+label, and are shared with `rust-integration.yml` and
+`rust-cache-warm.yml`. The setup action combines the explicit shared
+scope and extra key because upstream rust-cache otherwise ignores the
+extra key when shared-key is supplied.
+
+A consumer can add a separate manual cache warmer (optionally trigger
+on a default-branch dependency/toolchain change later):
+
+```yaml
+name: Warm Rust caches
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  warm:
+    uses: KyrboForge/actions/.github/workflows/rust-cache-warm.yml@<merged-sha>
+    with:
+      platforms: '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025","windows-11-arm"]'
+      runner-overrides: ${{ vars.CI_RUNNERS || '{}' }}
+```
+
+It rejects non-default-branch and untrusted events. Use the same runner
+labels as native CI (including provider overrides); do not warm every
+platform on every merge. The Linux integration job refreshes its matching
+scope on main. Cache remains optional, not part of CI correctness.
+
 ## Rust platform matrix
 
 The reusable matrix workflow defaults to native Linux, macOS and Windows
