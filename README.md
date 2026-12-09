@@ -70,7 +70,7 @@ already present in the tap is a no-op.
 Native squash auto-merge is enabled by default (`auto-merge: false` opts out).
 The workflow only requests it after verifying the exact same-repository release
 PR/head and a formula-only diff. It requires the tap's active branch ruleset to
-require **CI Gate** from GitHub Actions (integration ID 15368), and
+require at least one effective required status check, and
 repository **Allow auto-merge** enabled. Strict or loose checks are supported. If the required
 rules cannot be verified or the setting is off, the workflow leaves the PR for
 manual merge and emits a warning. A missing ruleset must never become an
@@ -241,14 +241,13 @@ This is an opt-in alternative to native persistent auto-merge for reviewed
 PRs. The `auto-merge` label is an explicit merge request; only actors on a
 configured allowlist can authorize it. The automation records the exact PR
 head SHA and label event in a comment authored by a dedicated GitHub App.
-When the required CI Gate passes, it requests a normal squash merge with
-that SHA as a precondition. It never uses an administrator override.
+It requests a normal SHA-conditional squash merge. GitHub is the sole authority on whether all required checks, reviews and branch protections permit it. It never uses an administrator override.
 
 ### Organization setup
 
 Create a **separate** GitHub App for trusted merges (do not reuse the release
 App, which has ruleset bypass in some repositories). Repository permissions:
-Contents read/write, Pull requests read/write, Checks read-only, Metadata read-only. Install
+Contents read/write, Pull requests read/write, Metadata read-only. Install
 only on opted-in repositories and do not add the App to any ruleset bypass
 list. No subscription or webhook server is needed; Actions uses short-lived
 installation tokens. Provide these Actions settings to opted-in repositories:
@@ -261,8 +260,7 @@ installation tokens. Provide these Actions settings to opted-in repositories:
   `["Obryko"]`. Add the exact authenticated ForgeBot/connector login only
   once it is known and explicitly approved. Do not authorize all bots.
 
-Require an enforced **CI Gate** check from GitHub Actions on the
-default branch, with no bypass for the merge App. Existing required reviews,
+Require at least one effective required status check on the default branch, with no bypass for the merge App. The recommended KyrboForge check remains CI Gate, but the merge workflow never assumes a specific check name or source. Existing required reviews,
 thread resolution, code scanning, and other rules stay in force. This
 workflow uses the normal merge endpoint, so native "Allow auto-merge" need
 not be enabled for this particular label mechanism. Create `auto-merge`
@@ -287,6 +285,7 @@ on:
     types: [completed]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -308,22 +307,12 @@ reusable workflow only uses the API, not untrusted code or artifacts.
 ### Semantics and limitations
 
 - Add `auto-merge` after reviewing the current PR head. If CI has not yet
-  passed, the bot records approval and re-evaluates on a successful PR CI
-  workflow completion or a default-branch push. No polling, direct push to
-  main, or persistent native auto-merge request.
+  passed, GitHub refuses the merge. The bot retains the SHA-bound approval and retries on a configured PR workflow completion (regardless of outcome), a default-branch push, or manual dispatch on the default branch. The workflow names are wake-up triggers, not authorization or check requirements. No polling, branch update, direct push to main, or persistent native auto-merge request.
 - A different head, removal/reapplication of the approval label, a
   `do-not-merge` label, draft conversion, or other relevant timeline
   changes invalidate the old approval. Remove and re-add `auto-merge`
   after reviewing a new head. The existing label alone is insufficient.
-  Exception: a GitHub update-branch operation explicitly requested by this
-  App for the previously approved head can carry approval only when the
-  resulting commit has the expected two parents and the full Git tree delta
-  against the new base is identical to the approved delta (paths, blob IDs,
-  file modes and types). A new CI Gate must pass. Conflicts, overlapping
-  changes that alter the delta, unexpected parents, or incomplete trees
-  require human review. The sync-intent comment makes a failed update
-  non-retrying for the same head/base/label event; relabel after resolution.
-  Independently managed Renovate and release native requests are untouched.
+  No approval is transferred to a different SHA, including a branch update. Independently managed Renovate and release native requests are untouched.
 - Only open, non-draft, same-repository PRs targeting the default branch
   qualify. An existing native auto-merge request is left alone. Fork PRs
   require manual handling.
@@ -333,9 +322,7 @@ reusable workflow only uses the API, not untrusted code or artifacts.
   concurrent revocation race remains. Use branch protection or close the
   PR to block a merge urgently. The label mechanism does not cancel
   independent Renovate or release native auto-merge requests.
-- A missing/unverifiable rule, missing exact-head check, or API error
-  fails closed. If required reviews become satisfied after CI, relabel
-  to retry. Check the workflow run and approval comment to troubleshoot.
+- A missing/unverifiable required-check rule or unexpected API error fails closed. GitHub's refusal (HTTP 405/409) defers the merge without bypass. If external checks or reviews become satisfied without a configured workflow completion, run the trusted caller manually on the default branch or relabel after review. Check the workflow run and approval comment to troubleshoot.
 - Roll out in one pilot repo first with a synthetic PR and both passing
   and failing CI. Confirm the dedicated App identity, required checks,
   and that downstream push workflows run. Then expand via reviewable
@@ -347,7 +334,7 @@ Licensed under the [MIT License](LICENSE).
 
 ### CI cost policy and migration
 
-Loose required checks are supported; keep `CI Gate` from GitHub Actions (15368), no bypass, and all other protections. With loose checks, trusted merge does not synchronize branches merely because main advanced; strict rules still synchronize during rollout. GitHub rejects conflicts and enforces all required checks/reviews. Loose checks do not prove compatibility with later main changes. The Renovate preset batches patch updates, limits parallel PRs/branches and uses `rebaseWhen: conflicted`; strict repositories must override this until migrated. Keep `platformAutomerge: false` and manual review for major and zero-major minor upgrades. Merge the shared policy, update consumers to a merged SHA, then disable only the up-to-date toggle. PR CI remains mandatory; a separate inexpensive integration workflow tests the merged main on Linux, and manual full CI remains available. Release builds must still validate tags and assets; do not rerun the full PR pipeline by default. This policy works with public and private repositories without Merge Queue.
+Loose required checks are supported; keep required checks, no bypass, and all other protections. Trusted merge never synchronizes branches; GitHub enforces strictness if configured. GitHub rejects conflicts and enforces all required checks/reviews. Loose checks do not prove compatibility with later main changes. The Renovate preset batches patch updates, limits parallel PRs/branches and uses `rebaseWhen: conflicted`; strict repositories must override this until migrated. Keep `platformAutomerge: false` and manual review for major and zero-major minor upgrades. Merge the shared policy, update consumers to a merged SHA, then disable only the up-to-date toggle. PR CI remains mandatory; a separate inexpensive integration workflow tests the merged main on Linux, and manual full CI remains available. Release builds must still validate tags and assets; do not rerun the full PR pipeline by default. This policy works with public and private repositories without Merge Queue.
 
 ## Reusable CI building blocks
 
