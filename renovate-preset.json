@@ -5,7 +5,7 @@
     "helpers:pinGitHubActionDigests"
   ],
   "automerge": false,
-  "platformAutomerge": false,
+  "platformAutomerge": true,
   "automergeType": "pr",
   "ignoreTests": false,
   "packageRules": [
@@ -58,7 +58,7 @@
       "groupName": "third-party GitHub Actions updates"
     },
     {
-      "description": "Automerge non-major updates only after Renovate sees passing tests",
+      "description": "Allow selected non-major updates to use GitHub auto-merge after required checks",
       "matchUpdateTypes": [
         "patch",
         "minor",
