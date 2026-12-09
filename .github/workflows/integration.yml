@@ -24,3 +24,4 @@ jobs:
       - run: ruby tests/rust_release_test.rb
       - run: ruby tests/homebrew_formula_test.rb
       - run: ruby tests/auto_merge_test.rb
+      - run: python3 -m unittest discover -s rust-change-detection -p 'test_*.py'

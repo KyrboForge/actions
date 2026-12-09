@@ -1,0 +1,21 @@
+name: Rust change detection
+description: Select Linux for conservative documentation or reviewed pure Rust dependency changes; otherwise all supported platforms.
+inputs:
+  platforms:
+    description: JSON array of supported native runner labels.
+    default: '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025","windows-11-arm"]'
+outputs:
+  platforms:
+    description: Selected supported native platforms.
+    value: ${{ steps.select.outputs.platforms }}
+runs:
+  using: composite
+  steps:
+    - id: select
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        SUPPORTED_PLATFORMS: ${{ inputs.platforms }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: python3 "$ACTION_PATH/ci_platforms.py"
