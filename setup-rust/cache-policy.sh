@@ -3,11 +3,11 @@ set -euo pipefail
 
 case "$POLICY" in
   auto|restore-only|trusted|pull-request|disabled) ;;
-  *) echo "::error::Invalid Rust cache policy: $POLICY"; exit 1 ;;
+  *) echo "::error::Invalid Rust cache policy: $POLICY" >&2; exit 1 ;;
 esac
 case "$ENABLED" in
   true|false) ;;
-  *) echo "::error::Invalid Rust cache flag: $ENABLED"; exit 1 ;;
+  *) echo "::error::Invalid Rust cache flag: $ENABLED" >&2; exit 1 ;;
 esac
 
 restore=false
