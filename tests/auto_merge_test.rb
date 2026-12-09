@@ -1,5 +1,7 @@
 require "minitest/autorun"
 require "yaml"
+require "tmpdir"
+require "open3"
 
 workflow = YAML.load_file(File.expand_path("../.github/workflows/auto-merge.yml", __dir__))
 script = workflow.fetch("jobs").fetch("merge").fetch("steps").last.fetch("run")
@@ -11,18 +13,12 @@ class TrustedMergeTest < Minitest::Test
   ROOT = "repos/#{REPO}"
   HEAD = "a" * 40
   NEXT = "b" * 40
-  BASE = "c" * 40
-  TARGET = "d" * 40
-  OLD_BLOB = "1" * 40
-  NEW_BLOB = "2" * 40
-  OTHER_BLOB = "3" * 40
   BOT = "test-merge[bot]"
   ACTOR = "Obryko"
 
   class FakeApi
-    attr_accessor :pr, :rules, :events, :comments, :checks, :repo, :merge_response
-    attr_accessor :base_sha, :comparison_base, :commits, :trees
-    attr_reader :merges, :posts, :updates
+    attr_accessor :pr, :rules, :events, :comments, :repo, :merge_response
+    attr_reader :attempts, :merges, :posts
 
     def initialize
       @repo = { "default_branch" => "main" }
@@ -33,18 +29,13 @@ class TrustedMergeTest < Minitest::Test
         "labels" => [{ "name" => "auto-merge" }]
       }
       @rules = [{ "type" => "required_status_checks", "parameters" => {
-        "strict_required_status_checks_policy" => true,
-        "required_status_checks" => [{ "context" => "CI Gate", "integration_id" => 15368 }]
+        "strict_required_status_checks_policy" => false,
+        "required_status_checks" => [{ "context" => "External quality", "integration_id" => 999 }, { "context" => "build" }]
       } }]
       @events = [{ "id" => 1, "event" => "labeled", "label" => { "name" => "auto-merge" }, "actor" => { "login" => ACTOR } }]
       @comments = []
-      @checks = [{ "name" => "CI Gate", "head_sha" => HEAD, "app" => { "id" => 15368 }, "status" => "completed", "conclusion" => "success" }]
       @merge_response = { "merged" => true }
-      @merges, @posts, @updates = [], [], []
-      @base_sha = BASE
-      @comparison_base = BASE
-      @commits = {}
-      @trees = {}
+      @attempts, @merges, @posts = [], [], []
     end
 
     def get(path)
@@ -52,13 +43,6 @@ class TrustedMergeTest < Minitest::Test
       when ROOT then @repo
       when "#{ROOT}/pulls/1" then @pr
       when "#{ROOT}/rules/branches/main" then @rules
-      when "#{ROOT}/git/ref/heads/main" then { "object" => { "sha" => @base_sha } }
-      when /#{Regexp.escape(ROOT)}\/compare\/((?:[0-9a-f]{40}|[0-9a-f]{64}))\.\.\.((?:[0-9a-f]{40}|[0-9a-f]{64}))\?per_page=1/
-        { "merge_base_commit" => { "sha" => @comparison_base } }
-      when /#{Regexp.escape(ROOT)}\/git\/commits\/((?:[0-9a-f]{40}|[0-9a-f]{64}))\z/
-        @commits.fetch(Regexp.last_match(1), { "parents" => [] })
-      when /#{Regexp.escape(ROOT)}\/git\/trees\/((?:[0-9a-f]{40}|[0-9a-f]{64}))\?recursive=1/
-        @trees.fetch(Regexp.last_match(1))
       else raise "Unexpected GET #{path}"
       end
     end
@@ -67,8 +51,6 @@ class TrustedMergeTest < Minitest::Test
       case path
       when "#{ROOT}/issues/1/timeline?per_page=100" then @events
       when "#{ROOT}/issues/1/comments?per_page=100" then @comments
-      when /#{Regexp.escape(ROOT)}\/commits\/(?:[0-9a-f]{40}|[0-9a-f]{64})\/check-runs\?check_name=CI%20Gate&filter=latest&per_page=100/
-        [{ "check_runs" => @checks }]
       when /#{Regexp.escape(ROOT)}\/pulls\?/ then [@pr]
       else raise "Unexpected paginated GET #{path}"
       end
@@ -82,16 +64,14 @@ class TrustedMergeTest < Minitest::Test
       comment
     end
 
-    def update_branch(path, head)
-      raise "Unexpected update #{path}" unless path == "#{ROOT}/pulls/1/update-branch"
-      @updates << head
-      { "message" => "accepted" }
-    end
-
     def merge(path, head)
       raise "Unexpected merge #{path}" unless path == "#{ROOT}/pulls/1/merge"
-      @merges << head
-      @pr["state"] = "closed" if @merge_response["merged"]
+      raise "Changed head" unless head == @pr.dig("head", "sha")
+      @attempts << head
+      if @merge_response["merged"]
+        @merges << head
+        @pr["state"] = "closed"
+      end
       @merge_response
     end
   end
@@ -115,24 +95,67 @@ class TrustedMergeTest < Minitest::Test
     } })
   end
 
-  def test_label_with_passing_gate_merges_approved_head
+  def retry_event(event = "push", ref = "refs/heads/main")
+    @policy.handle(event, { "ref" => ref, "repository" => { "default_branch" => "main" } })
+  end
+
+  def defer
+    @api.merge_response = { "merged" => false, "deferred" => true }
+  end
+
+  def allow
+    @api.merge_response = { "merged" => true }
+  end
+
+  def test_arbitrary_required_checks_are_delegated_to_github
     label
     assert_equal [HEAD], @api.merges
     assert_equal 1, @api.posts.size
     label
+    assert_equal [HEAD], @api.attempts
+  end
+
+  def test_pending_checks_and_reviews_defer_then_retry_on_any_pr_workflow_completion
+    defer
+    label
+    assert_equal [HEAD], @api.attempts
+    assert_empty @api.merges
+    ci
+    assert_empty @api.merges
+    allow
+    ci(conclusion: "failure")
+    assert_equal [HEAD], @api.merges
+    assert_equal 1, @api.posts.size
+  end
+
+  def test_no_required_checks_fails_closed
+    [[], [{ "type" => "required_status_checks", "parameters" => { "required_status_checks" => [] } }]].each do |rules|
+      @api.rules = rules
+      label
+    end
+    assert_empty @api.posts
+    assert_empty @api.attempts
+  end
+
+  def test_github_decides_strictness_and_behind_state_without_branch_updates
+    @api.pr["mergeable_state"] = "behind"
+    @api.rules.first["parameters"]["strict_required_status_checks_policy"] = true
+    defer
+    label
+    assert_empty @api.merges
+    @api.rules.first["parameters"]["strict_required_status_checks_policy"] = false
+    allow
+    retry_event
     assert_equal [HEAD], @api.merges
   end
 
-  def test_label_before_ci_queues_head_bound_approval
-    @api.checks = []
+  def test_github_refusal_never_bypassed
+    defer
+    @api.pr["mergeable"] = false
+    @api.pr["mergeable_state"] = "dirty"
     label
-    assert_equal 1, @api.posts.size
+    assert_equal [HEAD], @api.attempts
     assert_empty @api.merges
-    ci(conclusion: "failure")
-    assert_empty @api.merges
-    @api.checks = [{ "name" => "CI Gate", "head_sha" => HEAD, "app" => { "id" => 15368 }, "status" => "completed", "conclusion" => "success" }]
-    ci
-    assert_equal [HEAD], @api.merges
   end
 
   def test_unauthorized_label_and_wrong_label_do_nothing
@@ -140,59 +163,42 @@ class TrustedMergeTest < Minitest::Test
     label(label: "dependencies")
     ci
     assert_empty @api.posts
-    assert_empty @api.merges
+    assert_empty @api.attempts
   end
 
   def test_latest_label_actor_must_be_authorized
     @api.events.last["actor"]["login"] = "stranger"
     label
     assert_empty @api.posts
-    assert_empty @api.merges
+    assert_empty @api.attempts
   end
 
-  def test_missing_required_rule_or_untrusted_gate_source
-    @api.rules = []
-    label
-    assert_empty @api.posts
-    assert_empty @api.merges
-    @api.rules = [{ "type" => "required_status_checks", "parameters" => {
-      "strict_required_status_checks_policy" => true,
-      "required_status_checks" => [{ "context" => "CI Gate" }]
-    } }]
-    label
-    assert_empty @api.posts
-    assert_empty @api.merges
-  end
-
-  def test_wrong_check_source_or_failed_gate_never_merges
-    @api.checks.first["app"]["id"] = 42
-    label
-    assert_empty @api.merges
-    @api.checks.first["app"]["id"] = 15368
-    @api.checks.first["conclusion"] = "failure"
-    ci
-    assert_empty @api.merges
-  end
-
-  def test_head_change_invalidates_approval
-    @api.checks = []
+  def test_head_change_requires_fresh_approval_even_after_merge_commit
+    defer
     label
     @api.pr["head"]["sha"] = NEXT
+    allow
     ci
     ci(head: NEXT)
+    retry_event
+    assert_equal [HEAD], @api.attempts
     assert_empty @api.merges
   end
 
   def test_label_removal_reapplication_requires_fresh_marker
-    @api.checks = []
+    defer
     label
     @api.pr["labels"] = []
     ci
     @api.pr["labels"] = [{ "name" => "auto-merge" }]
     @api.events << { "id" => 2, "event" => "unlabeled", "label" => { "name" => "auto-merge" } }
     @api.events << { "id" => 3, "event" => "labeled", "label" => { "name" => "auto-merge" }, "actor" => { "login" => ACTOR } }
+    allow
     ci
-    assert_empty @api.merges
+    assert_equal [HEAD], @api.attempts
+    label
+    assert_equal [HEAD], @api.merges
+    assert_equal 2, @api.posts.size
   end
 
   def test_block_draft_fork_and_existing_native_request
@@ -208,155 +214,49 @@ class TrustedMergeTest < Minitest::Test
     @api.pr["auto_merge"] = {}
     label
     assert_empty @api.posts
-    assert_empty @api.merges
+    assert_empty @api.attempts
   end
 
   def test_human_comment_cannot_approve_merge
-    @api.checks = []
+    defer
     label
     @api.comments.first["user"] = { "login" => ACTOR, "type" => "User" }
+    allow
     ci
+    assert_equal [HEAD], @api.attempts
     assert_empty @api.merges
   end
 
-  def push
-    @policy.handle("push", { "ref" => "refs/heads/main", "repository" => { "default_branch" => "main" } })
-  end
-
-  def leaf(path, sha, mode = "100644")
-    { "path" => path, "sha" => sha, "mode" => mode, "type" => "blob" }
-  end
-
-  def commit_tree(commit, files, parents: [])
-    @api.commits[commit] = { "tree" => { "sha" => commit }, "parents" => parents.map { |sha| { "sha" => sha } } }
-    @api.trees[commit] = { "truncated" => false, "tree" => files }
-  end
-
-  def prepare_sync
-    @api.base_sha = TARGET
-    @api.comparison_base = BASE
-    commit_tree(BASE, [leaf("a.txt", OLD_BLOB)])
-    commit_tree(HEAD, [leaf("a.txt", NEW_BLOB)], parents: [BASE])
-    commit_tree(TARGET, [leaf("a.txt", OLD_BLOB), leaf("unrelated.txt", OTHER_BLOB)], parents: [BASE])
-    commit_tree(NEXT, [leaf("a.txt", NEW_BLOB), leaf("unrelated.txt", OTHER_BLOB)], parents: [HEAD, TARGET])
-  end
-
-  def finish_sync
-    @api.pr["head"]["sha"] = NEXT
-    @api.checks = [{ "name" => "CI Gate", "head_sha" => NEXT, "app" => { "id" => 15368 }, "status" => "completed", "conclusion" => "success" }]
-    # The old-head comparison still has BASE as its merge base; the
-    # updated head contains TARGET. Fake only this exact comparison.
-    api = @api
-    api.define_singleton_method(:get) do |path|
-      if path == "#{ROOT}/compare/#{TARGET}...#{NEXT}?per_page=1"
-        { "merge_base_commit" => { "sha" => TARGET } }
-      else
-        super(path)
-      end
-    end
-    ci(head: NEXT)
-  end
-
-  def test_loose_gate_merges_approved_behind_head_without_sync
-    prepare_sync
-    @api.rules.first["parameters"]["strict_required_status_checks_policy"] = false
+  def test_manual_retry_default_branch_only_and_wrong_repo_event
+    defer
     label
-    assert_equal [HEAD], @api.merges
-    assert_empty @api.updates
-  end
-
-  def test_loose_gate_waits_for_ci_without_sync_on_base_push
-    @api.rules.first["parameters"]["strict_required_status_checks_policy"] = false
-    @api.checks = []
-    label
-    prepare_sync
-    push
-    assert_empty @api.updates
-    assert_empty @api.merges
-    @api.checks = [{ "name" => "CI Gate", "head_sha" => HEAD, "app" => { "id" => 15368 }, "status" => "completed", "conclusion" => "success" }]
-    ci
+    allow
+    ci(repo: "fork/tool")
+    retry_event("workflow_dispatch", "refs/heads/feature")
+    assert_equal [HEAD], @api.attempts
+    retry_event("workflow_dispatch")
     assert_equal [HEAD], @api.merges
   end
 
-  def test_loose_gate_rejects_conflict
-    @api.rules.first["parameters"]["strict_required_status_checks_policy"] = false
-    @api.pr["mergeable"] = false
+  def test_removed_required_rules_prevent_retry
+    defer
     label
-    assert_empty @api.merges
-    assert_empty @api.updates
-  end
-
-  def test_clean_update_carries_exact_approved_delta
-    prepare_sync
-    label
-    assert_equal [HEAD], @api.updates
-    assert_empty @api.merges
-    push
-    assert_equal [HEAD], @api.updates
-    finish_sync
-    assert_equal [NEXT], @api.merges
-  end
-
-  def test_base_push_updates_approved_branch_while_ci_pending
-    @api.checks = []
-    label
-    assert_empty @api.updates
-    prepare_sync
-    push
-    assert_equal [HEAD], @api.updates
-  end
-
-  def test_conflict_requires_manual_resolution
-    prepare_sync
-    @api.pr["mergeable"] = false
-    label
-    assert_empty @api.updates
+    @api.rules = []
+    allow
+    retry_event
+    assert_equal [HEAD], @api.attempts
     assert_empty @api.merges
   end
 
-  def test_modified_diff_or_mode_requires_new_review
-    prepare_sync
-    label
-    @api.trees[NEXT]["tree"][0]["mode"] = "100755"
-    finish_sync
-    assert_empty @api.merges
-  end
-
-  def test_unrelated_head_without_requested_parents_is_not_approved
-    prepare_sync
-    label
-    @api.commits[NEXT]["parents"] = [{ "sha" => HEAD }]
-    finish_sync
-    assert_empty @api.merges
-  end
-
-  def test_truncated_tree_fails_closed
-    prepare_sync
-    label
-    @api.trees[NEXT]["truncated"] = true
-    assert_raises(RuntimeError) { finish_sync }
-    assert_empty @api.merges
-  end
-
-  def test_block_after_sync_intent_prevents_merge
-    prepare_sync
-    label
-    @api.pr["labels"] << { "name" => "do-not-merge" }
-    finish_sync
-    assert_empty @api.merges
-  end
-
-  def test_failed_merge_is_not_retried_or_bypassed
+  def test_unexpected_api_response_fails_closed
     @api.merge_response = { "merged" => false }
     assert_raises(RuntimeError) { label }
-    assert_equal [HEAD], @api.merges
+    assert_equal [HEAD], @api.attempts
   end
 
-  def test_sha256_head_uses_exact_approval_and_gate
+  def test_sha256_head_uses_exact_approval
     head = "a" * 64
     @api.pr["head"]["sha"] = head
-    @api.base_sha = @api.comparison_base = "c" * 64
-    @api.checks.first["head_sha"] = head
     label(head: head)
     assert_equal [head], @api.merges
   end
@@ -365,34 +265,43 @@ class TrustedMergeTest < Minitest::Test
     [39, 41, 63, 65].each do |length|
       head = "a" * length
       @api.pr["head"]["sha"] = head
-      @api.checks.first["head_sha"] = head
       label(head: head)
     end
     assert_empty @api.posts
-    assert_empty @api.merges
+    assert_empty @api.attempts
   end
 
-  def test_sha256_clean_update_preserves_exact_delta
-    old, target, next_head, base = %w[a d b c].map { |char| char * 64 }
-    @api.pr["head"]["sha"] = old
-    @api.base_sha = target
-    @api.comparison_base = base
-    commit_tree(base, [leaf("a.txt", "1" * 64)])
-    commit_tree(old, [leaf("a.txt", "2" * 64)], parents: [base])
-    commit_tree(target, [leaf("a.txt", "1" * 64), leaf("unrelated.txt", "3" * 64)], parents: [base])
-    commit_tree(next_head, [leaf("a.txt", "2" * 64), leaf("unrelated.txt", "3" * 64)], parents: [old, target])
-    label(head: old)
-    assert_equal [old], @api.updates
-    @api.pr["head"]["sha"] = next_head
-    @api.checks.first["head_sha"] = next_head
-    @api.define_singleton_method(:get) do |path|
-      if path == "#{ROOT}/compare/#{target}...#{next_head}?per_page=1"
-        { "merge_base_commit" => { "sha" => target } }
-      else
-        super(path)
+  def test_merge_transport_uses_sha_and_defers_only_expected_http_errors
+    Dir.mktmpdir do |dir|
+      gh = File.join(dir, "gh")
+      File.write(gh, <<~'SH')
+        #!/usr/bin/env bash
+        set -eu
+        [[ "$*" == *"sha=$EXPECTED_HEAD"* && "$*" == *"merge_method=squash"* ]] || exit 99
+        if [[ "$MODE" == success ]]; then
+          printf '{"merged":true}\n'
+        else
+          printf 'gh: GitHub rejected merge (HTTP %s)\n' "$MODE" >&2
+          exit 1
+        fi
+      SH
+      File.chmod(0o755, gh)
+      old = ENV.to_h
+      begin
+        ENV["PATH"] = "#{dir}:#{ENV.fetch("PATH")}"
+        ENV["EXPECTED_HEAD"] = HEAD
+        client = GitHub.new
+        ENV["MODE"] = "success"
+        assert_equal({ "merged" => true }, client.merge("#{ROOT}/pulls/1/merge", HEAD))
+        %w[405 409].each do |code|
+          ENV["MODE"] = code
+          assert_equal({ "merged" => false, "deferred" => true }, client.merge("#{ROOT}/pulls/1/merge", HEAD))
+        end
+        ENV["MODE"] = "403"
+        assert_raises(RuntimeError) { client.merge("#{ROOT}/pulls/1/merge", HEAD) }
+      ensure
+        ENV.replace(old)
       end
     end
-    ci(head: next_head)
-    assert_equal [next_head], @api.merges
   end
 end

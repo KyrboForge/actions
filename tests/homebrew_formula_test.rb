@@ -97,7 +97,7 @@ class HomebrewAutoMergeTest < Minitest::Test
     "type" => "required_status_checks",
     "parameters" => {
       "strict_required_status_checks_policy" => true,
-      "required_status_checks" => [{ "context" => "CI Gate", "integration_id" => 15368 }]
+      "required_status_checks" => [{ "context" => "External quality", "integration_id" => 999 }]
     }
   }.freeze
   PR = {
@@ -158,10 +158,10 @@ class HomebrewAutoMergeTest < Minitest::Test
     assert_equal "pr merge 7 --repo KyrboForge/homebrew-tap --auto --squash --match-head-commit #{HEAD}", merge
   end
 
-  def test_missing_or_untrusted_gate_never_requests_merge
+  def test_missing_or_empty_required_checks_never_requests_merge
     [
       [],
-      [RULE.merge("parameters" => RULE["parameters"].merge("required_status_checks" => [{ "context" => "CI Gate" }]))]
+      [RULE.merge("parameters" => RULE["parameters"].merge("required_status_checks" => []))]
     ].each do |rules|
       ok, merge, log = attempt(rules: rules)
       assert ok, log
@@ -171,6 +171,13 @@ class HomebrewAutoMergeTest < Minitest::Test
     ok, merge, = attempt(rule_failure: "true")
     assert ok
     assert_nil merge
+  end
+
+  def test_any_required_check_name_and_source_is_accepted
+    rules = [RULE.merge("parameters" => RULE["parameters"].merge("required_status_checks" => [{ "context" => "build" }]))]
+    ok, merge, log = attempt(rules: rules)
+    assert ok, log
+    assert_equal "pr merge 7 --repo KyrboForge/homebrew-tap --auto --squash --match-head-commit #{HEAD}", merge
   end
 
   def test_disabled_repo_or_existing_request
