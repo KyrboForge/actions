@@ -40,21 +40,21 @@ runs:
         RUN_TESTS: ${{ inputs.test }}
       run: |
         set -euo pipefail
-        [[ "$BINARY" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && "$TARGET" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]
+        [[ "$BINARY" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && "$TARGET" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 1
         for flag in "$RUN_TESTS" "$ALL_FEATURES" "$NO_DEFAULT_FEATURES"; do
-          [[ "$flag" == true || "$flag" == false ]]
+          [[ "$flag" == true || "$flag" == false ]] || exit 1
         done
         set --
         if [[ -n "$PACKAGE" ]]; then
-          [[ "$PACKAGE" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]
+          [[ "$PACKAGE" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 1
           set -- --package "$PACKAGE"
         fi
         if [[ -n "$MANIFEST" ]]; then
-          [[ "$MANIFEST" =~ ^([A-Za-z0-9._-]+/)*Cargo\.toml$ && "/$MANIFEST/" != */../* ]]
+          [[ "$MANIFEST" =~ ^([A-Za-z0-9._-]+/)*Cargo\.toml$ && "/$MANIFEST/" != */../* ]] || exit 1
           set -- "$@" --manifest-path "$MANIFEST"
         fi
         if [[ -n "$FEATURES" ]]; then
-          [[ "$FEATURES" =~ ^[A-Za-z0-9_][A-Za-z0-9_.+?/-]*([\ ,]+[A-Za-z0-9_][A-Za-z0-9_.+?/-]*)*$ ]]
+          [[ "$FEATURES" =~ ^[A-Za-z0-9_][A-Za-z0-9_.+?/-]*([\ ,]+[A-Za-z0-9_][A-Za-z0-9_.+?/-]*)*$ ]] || exit 1
           set -- "$@" --features "$FEATURES"
         fi
         if [[ "$ALL_FEATURES" == true ]]; then set -- "$@" --all-features; fi
