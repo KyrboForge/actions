@@ -37,9 +37,14 @@ on:
 permissions:
   contents: read
 jobs:
+  routes:
+    uses: ./.github/workflows/rust-runner-routing.yml
+    with:
+      overrides: ${{ inputs.runner-overrides }}
   test:
+    needs: routes
     name: Native test / ${{ matrix.os }}
-    runs-on: ${{ fromJSON(inputs.runner-overrides)[matrix.os] || matrix.os }}
+    runs-on: ${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -54,13 +59,13 @@ jobs:
           components: ${{ inputs.quality && matrix.os == 'ubuntu-24.04' && 'clippy,rustfmt' || '' }}
           cache-policy: ${{ inputs.cache-policy }}
           shared-cache-key: native-debug
-          cache-key: ${{ matrix.os }}-${{ fromJSON(inputs.runner-overrides)[matrix.os] || matrix.os }}-${{ inputs.compiler-cache && 'sccache' || 'rustc' }}
+          cache-key: ${{ matrix.os }}-${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}-${{ inputs.compiler-cache && 'sccache' || 'rustc' }}
       - if: inputs.compiler-cache
         id: compiler-cache
         uses: $/setup-sccache
         with:
           cache-policy: ${{ inputs.cache-policy }}
-          scope: native-debug-${{ matrix.os }}-${{ fromJSON(inputs.runner-overrides)[matrix.os] || matrix.os }}
+          scope: native-debug-${{ matrix.os }}-${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}
       - if: inputs.quality && matrix.os == 'ubuntu-24.04'
         run: cargo fmt --all -- --check
       - if: inputs.quality && matrix.os == 'ubuntu-24.04'

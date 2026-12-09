@@ -4,7 +4,7 @@ on:
     inputs:
       runner:
         type: string
-        default: ubuntu-24.04
+        default: ''
       compiler-cache:
         type: boolean
         default: false
@@ -30,4 +30,4 @@ jobs:
       verify-build: ${{ inputs.verify-build }}
       doctests: ${{ inputs.doctests }}
       cache-policy: trusted
-      runner-overrides: ${{ format('{{"ubuntu-24.04":{0}}}', toJSON(inputs.runner)) }}
+      runner-overrides: ${{ inputs.runner != '' && format('{{"ubuntu-24.04":{0}}}', toJSON(inputs.runner)) || '{}' }}
