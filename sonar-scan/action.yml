@@ -1,0 +1,41 @@
+name: SonarQube Cloud scan
+description: Publish existing coverage and static analysis to SonarQube Cloud; no quality gate enforcement.
+inputs:
+  organization:
+    description: Exact SonarQube Cloud organization key.
+    required: true
+  coverage-reports:
+    description: Optional newline-separated paths to existing nonempty coverage reports.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Validate analysis configuration
+      shell: bash
+      env:
+        ORGANIZATION: ${{ inputs.organization }}
+        REPORTS: ${{ inputs.coverage-reports }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$ORGANIZATION" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+          echo "::error::Set SONAR_ORGANIZATION to the imported organization key."
+          exit 1
+        fi
+        if [[ -z "${SONAR_TOKEN:-}" ]]; then
+          echo "::error::SONAR_TOKEN is missing; configure an analysis credential."
+          exit 1
+        fi
+        test -f sonar-project.properties
+        while IFS= read -r report; do
+          [[ -z "$report" ]] && continue
+          if [[ ! -s "$report" ]]; then
+            echo "::error::Expected coverage report is missing or empty."
+            exit 1
+          fi
+        done <<< "$REPORTS"
+    - name: Scan with SonarQube Cloud
+      uses: SonarSource/sonarqube-scan-action@713881670b6b3676cda39549040e2d88c70d582e # v8
+      env:
+        SONAR_HOST_URL: https://sonarcloud.io
+      with:
+        args: -Dsonar.organization=${{ inputs.organization }} -Dsonar.qualitygate.wait=false
