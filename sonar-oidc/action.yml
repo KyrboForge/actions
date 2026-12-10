@@ -19,13 +19,19 @@ runs:
           test -s "$report" || { echo "::error::Missing or empty coverage report"; exit 1; }
         done <<< "$REPORTS"
     # Only main may publish reusable analyzer binaries. PR scans restore only.
+    - name: Select weekly analyzer cache generation
+      id: sonar-cache-generation
+      shell: bash
+      run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
     - name: Restore Sonar analyzer cache
       id: sonar-cache
       continue-on-error: true
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.sonar/cache
-        key: kyrboforge-sonar-v1-${{ runner.os }}-${{ runner.arch }}
+        key: kyrboforge-sonar-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sonar-cache-generation.outputs.week }}
+        restore-keys: |
+          kyrboforge-sonar-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Authenticate to SonarQube Cloud
       id: auth
       uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
