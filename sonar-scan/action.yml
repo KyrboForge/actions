@@ -34,7 +34,7 @@ runs:
           fi
         done <<< "$REPORTS"
     - name: Scan with SonarQube Cloud
-      uses: SonarSource/sonarqube-scan-action@713881670b6b3676cda39549040e2d88c70d582e # v8
+      uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
       env:
         SONAR_HOST_URL: https://sonarcloud.io
       with:
