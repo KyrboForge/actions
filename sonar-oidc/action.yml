@@ -1,0 +1,35 @@
+name: SonarQube Cloud secretless scan
+description: Publish code quality and existing coverage using project-scoped GitHub OIDC.
+inputs:
+  coverage-reports:
+    description: Optional newline-separated paths to existing nonempty coverage reports.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Validate analysis configuration
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.coverage-reports }}
+      run: |
+        set -euo pipefail
+        test -f sonar-project.properties
+        while IFS= read -r report; do
+          [[ -z "$report" ]] && continue
+          test -s "$report" || { echo "::error::Missing or empty coverage report"; exit 1; }
+        done <<< "$REPORTS"
+    - name: Authenticate to SonarQube Cloud
+      id: auth
+      uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
+      with:
+        export-env: 'false'
+    - name: Scan with SonarQube Cloud
+      uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
+      env:
+        SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
+        SONAR_HOST_URL: https://sonarcloud.io
+      with:
+        args: >-
+          -Dsonar.organization=${{ steps.auth.outputs.organization }}
+          -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
+          -Dsonar.qualitygate.wait=false

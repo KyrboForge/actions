@@ -12,3 +12,9 @@ paths:
   .github/workflows/sonar-rust.yml:
     ignore:
       - '^specifying action "\$/(setup-rust|sonar-scan)" in invalid format because ref is missing\.'
+  .github/workflows/sonar-rust-oidc.yml:
+    ignore:
+      - '^specifying action "\$/setup-rust" in invalid format because ref is missing\.'
+  .github/workflows/sonar-artifact.yml:
+    ignore:
+      - '^specifying action "\$/sonar-oidc" in invalid format because ref is missing\.'
