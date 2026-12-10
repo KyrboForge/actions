@@ -25,3 +25,11 @@ and existing coverage thresholds. Inspect baseline and real coverage import
 before enforcing any Sonar quality gate. Public badges use the expected
 project key; verify it against the bound project. Private projects have
 dashboard links only, never private badge tokens.
+
+The shared OIDC scanner restores `~/.sonar/cache` (analyzer packages) using
+an OS/architecture-specific weekly key and prefix fallback. This refreshes
+immutable entries at most once per week per platform rather than uploading
+an identical archive on every main push. Only successful default-branch push or
+manual analyses save the cache; PRs restore only. Cache failures are
+best-effort and do not hide scanner failures. No credentials, source or
+coverage files are cached. This is separate from the instrumented Cargo cache.
