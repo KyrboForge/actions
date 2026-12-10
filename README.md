@@ -10,9 +10,9 @@ Small, reusable GitHub Actions maintained by KyrboForge.
 
 ## SonarQube Cloud
 
-Opt-in analysis and coverage reporting: see [onboarding](docs/sonar-cloud.md).
-The `sonar-scan` composite reuses coverage reports; the `sonar-rust.yml`
-workflow collects an instrumented Linux report for Rust repositories.
+Secretless analysis and coverage reporting: see [onboarding](docs/sonar-cloud.md).
+The `sonar-oidc` composite authenticates via OIDC; `sonar-artifact.yml`
+reuses existing reports and `sonar-rust-oidc.yml` collects Rust coverage.
 
 ## `release-token`
 

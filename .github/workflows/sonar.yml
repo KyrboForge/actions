@@ -13,12 +13,14 @@ concurrency:
 jobs:
   scan:
     if: >-
-      vars.SONAR_ENABLED == 'true' &&
       ((github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.actor != 'dependabot[bot]') ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref == 'refs/heads/main'))
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -26,8 +28,4 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./sonar-scan
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        with:
-          organization: ${{ vars.SONAR_ORGANIZATION }}
+      - uses: ./sonar-oidc

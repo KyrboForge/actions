@@ -1,36 +1,27 @@
 # SonarQube Cloud onboarding
 
-Sonar is an opt-in reporting workflow, not a required CI Gate. Keep existing
-tests, Clippy, dependency audits, and coverage floors. Do not change rulesets
-until the first real analysis and baseline have been reviewed.
+Import and bind each repository in SonarQube Cloud. Confirm project
+visibility matches GitHub, especially private projects, and disable automatic
+analysis in each project. Enable Secretless analysis for GitHub Actions in the
+Sonar organization. No Actions secret or Sonar organization/enable variable
+is needed for the OIDC workflows. The authentication action returns the
+bound organization and project key and a short-lived project-scoped token.
+Only the scanner step receives the token.
 
-1. Import the GitHub organization into SonarQube Cloud, then import each
-   repository with the exact key in its `sonar-project.properties`.
-   Confirm project visibility matches GitHub (especially private projects).
-2. Disable automatic analysis for CI-based projects to avoid conflicting
-   analyses. Set organization Actions variable `SONAR_ORGANIZATION` to the
-   actual Sonar organization key. Configure `SONAR_TOKEN` as an Actions secret
-   with analysis permission, accessible only to the selected repositories.
-   On Free use a personal analysis token; on Team prefer a scoped organization
-   token. Never commit analysis credentials or private badge tokens.
-3. Set repository Actions variable `SONAR_ENABLED=true` only after that
-   project's import and visibility are confirmed. Run the workflow manually
-   on main or push to main; inspect the coverage import and baseline.
-4. Analysis on same-repository PRs targeting main can decorate the PR; skip
-   forks and Dependabot without secrets. Do not use pull_request_target to
-   analyze PR code. For private repositories opt in only after accepting the
-   external source-code processing. A missing token must never silently
-   publish a misleading empty coverage result.
-5. The public README badges use the expected project keys. Verify project
-   keys, badge URLs, visibility and the first analysis before merging those
-   badge changes. Private projects get a dashboard link only.
+Use `sonar-oidc` for direct static analysis, `sonar-artifact.yml` to scan
+existing same-run coverage artifacts, and `sonar-rust-oidc.yml` to collect
+Rust coverage in a separate read-only job. Grant `id-token: write` only to
+the analysis job (or its reusable workflow call); the test jobs do not need
+it. Fork PRs and Dependabot are skipped, as are non-default-branch pushes
+and manual runs. Never use pull_request_target to analyze PR code.
 
-The reusable Rust workflow collects one Linux LCOV report and keeps its
-instrumented cache separate from normal test caches. This is an extra build
-for repos without existing coverage. Existing instrumented jobs should reuse
-their reports via the composite `sonar-scan` action. Keep token exposure
-limited to the scanner step, and use full checkout history.
+The former token-based `sonar-scan` and `sonar-rust.yml` remain temporarily
+for existing pinned consumers during migration. Do not use them in new
+workflows. Remove the stored token and variables only after all consumers
+are migrated and the new authentication is verified.
 
-Public badge metric IDs: alert_status, coverage, sqale_rating,
-reliability_rating, security_rating, duplicated_lines_density. Get canonical
-URLs from the project's Information > Badges screen.
+Reporting is separate from required CI Gate. Preserve tests, Clippy, audits
+and existing coverage thresholds. Inspect baseline and real coverage import
+before enforcing any Sonar quality gate. Public badges use the expected
+project key; verify it against the bound project. Private projects have
+dashboard links only, never private badge tokens.
