@@ -42,8 +42,8 @@ jobs:
           persist-credentials: false
       - if: inputs.legacy-runner-ref != ''
         run: cargo +stable fetch --locked --manifest-path .test-fixtures/runner-v1/Cargo.toml
-      - uses: taiki-e/install-action@cca464275180a539ef6913994985122b9923f8a8 # cargo-llvm-cov
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@23557c57f46482e50a1fa6724cd4a31a2d58ed15 # cargo-llvm-cov
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.154
       - name: Collect coverage
