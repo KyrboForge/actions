@@ -20,7 +20,7 @@ runs:
         case "$TEST_RUNNER" in cargo|nextest) ;; *) exit 1 ;; esac
         case "$DOCTESTS" in true|false) ;; *) exit 1 ;; esac
     - if: inputs.runner == 'nextest'
-      uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+      uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
       with:
         tool: cargo-nextest@0.9.154
     - if: inputs.runner == 'cargo'
